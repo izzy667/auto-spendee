@@ -28,6 +28,8 @@ export interface Rule {
   setCategory?: string;
   /** Labels to ensure are attached. */
   addLabels?: string[];
+  /** Convert the transaction into a transfer to this wallet (exclusive with the above). */
+  setTransferTo?: string;
 }
 
 export interface ClassifyResult {
@@ -71,6 +73,14 @@ export function matchRule(tx: Transaction, rule: Rule): boolean {
 function changeFor(tx: Transaction, rule: Rule): TxChange | null {
   const change: TxChange = { fingerprint: fingerprintOf(tx) };
   let meaningful = false;
+
+  // A transfer action is exclusive — it replaces the category and has its own form.
+  if (rule.setTransferTo) {
+    if (normalize(rule.setTransferTo) !== normalize(tx.transferTo ?? '')) {
+      return { fingerprint: fingerprintOf(tx), transfer: { toWallet: rule.setTransferTo } };
+    }
+    return null;
+  }
 
   if (rule.setCategory && normalize(rule.setCategory) !== normalize(tx.categoryName)) {
     change.category = rule.setCategory;

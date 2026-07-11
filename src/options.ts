@@ -72,6 +72,7 @@ function ruleSummary(rule: Rule): string {
   const acts: string[] = [];
   if (rule.setCategory) acts.push(`→ ${rule.setCategory}`);
   if (rule.addLabels?.length) acts.push(`+labels ${rule.addLabels.join(', ')}`);
+  if (rule.setTransferTo) acts.push(`→ transfer to ${rule.setTransferTo}`);
   return `${conds.join(' & ') || 'always'} ${acts.join(' ')}`.trim();
 }
 
@@ -133,8 +134,9 @@ function initRuleForm(): void {
     const str = (k: string) => String(data.get(k) ?? '').trim();
     const setCategory = str('setCategory');
     const addLabels = str('addLabels').split(',').map((s) => s.trim()).filter(Boolean);
-    if (!setCategory && addLabels.length === 0) {
-      setStatus('A rule needs at least a category or a label to set.');
+    const setTransferTo = str('setTransferTo');
+    if (!setCategory && addLabels.length === 0 && !setTransferTo) {
+      setStatus('A rule needs a category, a label, or a transfer destination to set.');
       return;
     }
     const rule: Rule = {
@@ -146,6 +148,7 @@ function initRuleForm(): void {
       onlyUncategorized: data.get('onlyUncategorized') === 'on',
       setCategory: setCategory || undefined,
       addLabels: addLabels.length ? addLabels : undefined,
+      setTransferTo: setTransferTo || undefined,
     };
     rules = [...rules, rule];
     await saveRules(rules);

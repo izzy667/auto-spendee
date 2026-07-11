@@ -19,12 +19,14 @@ export interface TxFingerprint {
 
 /** A transaction as read from the transaction list. */
 export interface Transaction extends TxFingerprint {
-  /** Category identifier derived from the icon src, e.g. "cat_41" (or a custom id). */
+  /** Category identifier from the icon src (e.g. "cat_41"), or "transfer" for transfers. */
   categoryId: string;
-  /** Visible category name, e.g. "Koszty firmy". */
+  /** Visible category name, e.g. "Koszty firmy" or "Transfer". */
   categoryName: string;
-  /** Labels currently attached (best-effort from the list; empty if none/undetected). */
+  /** Labels currently attached (empty for transfers, which have no labels). */
   labels: string[];
+  /** For a transfer, the destination wallet name shown as "To <wallet>". */
+  transferTo?: string;
 }
 
 /** A requested change to a single transaction. */
@@ -34,4 +36,9 @@ export interface TxChange {
   category?: string;
   /** Target labels to ensure are set (omit to leave unchanged). */
   labels?: string[];
+  /** Convert the transaction into a wallet-to-wallet transfer to this wallet. */
+  transfer?: { toWallet: string };
 }
+
+/** Synthetic category id used for transfer transactions (they have no icon id). */
+export const TRANSFER_CATEGORY_ID = 'transfer';

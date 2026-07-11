@@ -65,6 +65,24 @@ transaction id in the DOM. So the engine never selects by class name. Instead:
   the editor — used as the completion signal. On any failure the engine clicks
   **Cancel**, leaving data untouched.
 
+### Transfers
+
+Setting the **Transfer** category is a distinct flow:
+
+- It is chosen via the **"Transfer" tab** in the category menu (not a list
+  option); this swaps the form — the Label field is replaced by **From wallet**
+  (pre-filled) and **To wallet** (`div[role=combobox]`) pickers.
+- On save, Spendee may show a **"Transfer Destination" dialog** to pick the
+  matching transaction on the other wallet (pre-selecting the best candidate);
+  the engine confirms it with **Continue**.
+- Transfer rows have **no category icon** and show "To <wallet>". So the
+  extractor anchors rows on the **shared class signature** of the icon-seeded row
+  containers (rather than the icons themselves), which also captures transfer
+  rows; a transfer gets synthetic `categoryId: "transfer"`, empty labels, and a
+  parsed `transferTo`.
+- Primitives: `setTransfer(toWallet)` + `saveTransfer()` in `edit.ts`; rule
+  action `setTransferTo` in `classify.ts`; `TxChange.transfer` carries it.
+
 ## Catalog & learning
 
 The **catalog** is the extension's learned knowledge of the account: which
