@@ -65,27 +65,64 @@ transaction id in the DOM. So the engine never selects by class name. Instead:
   the editor — used as the completion signal. On any failure the engine clicks
   **Cancel**, leaving data untouched.
 
+## Catalog & learning
+
+The **catalog** is the extension's learned knowledge of the account: which
+**categories**, **labels** and **wallets** exist. It is built by *observation*,
+not by scraping dropdowns:
+
+- Every `SCAN`/`REFRESH_CATALOG` merges the categories (`id`+name) and labels
+  seen on the visible transactions into a persisted catalog, and reads the
+  wallet list from the sidebar. New entries are detected as a diff ("learning").
+- A category/label enters the catalog the moment it appears on any transaction —
+  i.e. exactly when it starts to matter. The catalog grows as the user works.
+
+Why not scrape the full category/label dropdowns? Spendee uses react-select,
+which keeps **all** options mounted and merely toggles their visibility, and the
+dimmed transaction list behind the edit modal still has non-zero bounding boxes.
+So synthetic events can't reliably isolate menu options from the background —
+`setCategory`/`setLabels` work because they look up **one named** option, but
+blind enumeration is unreliable. Observation-based learning avoids this entirely.
+The catalog is persisted in `chrome.storage.local`.
+
+## Classifier (automation rules)
+
+`classify.ts` is the decision layer: a list of user **rules** ("schemas") that
+map a transaction (by note substring/regex, optionally only-if-uncategorized) to
+a target category and/or labels. `planChanges(transactions, rules)` produces a
+dry-run list of proposed `TxChange`s (dropping parts already satisfied); those
+feed `APPLY`. It is a plain, auditable rule engine now; an AI classifier can
+later implement the same `planChanges` contract.
+
 ## Modules
 
 ```
 src/
-├── content.ts               # message router (SCAN / APPLY) in the page
-├── popup.ts / popup.html     # popup UI (read-only Scan preview)
+├── content.ts               # message router (SCAN / REFRESH_CATALOG / PLAN / APPLY)
+├── popup.ts / popup.html     # popup: status, catalog counts, Scan preview, Refresh, Settings
+├── options.ts / options.html # full-screen settings: browse catalog + manage rules
 ├── background.ts             # MV3 service worker (lifecycle only for now)
+├── ui/
+│   └── spendee-tab.ts        # find a Spendee tab + send it a message
 └── spendee/
     ├── types.ts              # Transaction, TxFingerprint, TxChange
     ├── dom.ts                # text/amount helpers, realClick, waitFor, emoji strip
     ├── extract.ts            # read-only list extraction + row location by fingerprint
     ├── edit.ts               # openEditor / setCategory / setLabels / save / applyChange
-    └── messages.ts           # popup↔content message protocol
+    ├── catalog.ts            # Catalog types, mergeCatalog (learning), scanWallets
+    ├── classify.ts           # Rule type, matchRule, classifyTransaction, planChanges
+    ├── storage.ts            # chrome.storage.local wrapper (catalog + rules)
+    └── messages.ts           # popup/options ↔ content message protocol
 ```
 
-## Message protocol (popup ↔ content)
+## Message protocol (popup/options ↔ content)
 
 | Request | Response | Effect |
 | --- | --- | --- |
 | `PING` | `PONG { onTransactionsPage, url }` | Detect readiness |
 | `SCAN` | `SCAN_RESULT { transactions }` | **Read-only** list extraction |
+| `REFRESH_CATALOG` | `CATALOG_RESULT { catalog, added }` | Learn categories/labels/wallets into storage |
+| `PLAN` | `PLAN_RESULT { changes }` | Dry-run: apply stored rules to the visible list |
 | `APPLY { changes }` | `APPLY_RESULT { outcomes }` | Drive the editor to write category/labels |
 
 ## Safety model
@@ -112,6 +149,10 @@ The extraction and editing logic in `src/spendee/` has been validated live on
 
 ## Not built yet (next steps)
 
-- **Classifier** — the decision layer that maps a transaction to a target
-  category/labels (rules / learned-from-history / AI). Deliberately deferred.
-- **Popup Apply UI** — preview proposed changes and apply them via `APPLY`.
+- **Apply UI** — a preview of `PLAN` results with a per-row confirm before
+  `APPLY` runs (dry-run → apply). The engine and `PLAN`/`APPLY` messages exist;
+  the popup/options screen to review-and-apply is the remaining piece.
+- **AI classifier** — an alternative to hand-written rules, implementing the same
+  `planChanges` contract, constrained to catalog categories/labels.
+- **Full dropdown catalog scrape** — optional enrichment to also learn *unused*
+  categories/labels (see the react-select caveat above); revisit if needed.

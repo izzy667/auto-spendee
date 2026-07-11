@@ -11,66 +11,51 @@
         --muted: #6b7280;
         --border: #e5e7eb;
       }
+      * { box-sizing: border-box; }
       body {
-        width: 420px;
+        width: 440px;
         margin: 0;
         padding: 14px;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 13px;
       }
-      header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: 8px;
-      }
-      h1 {
-        margin: 0;
-        font-size: 15px;
-      }
-      .status {
-        color: var(--muted);
-        margin: 0 0 10px;
-      }
-      .status .value {
-        color: var(--accent);
-        font-weight: 600;
-      }
+      header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+      h1 { margin: 0; font-size: 15px; }
+      .status { color: var(--muted); margin: 0 0 10px; }
+      .status .value { color: var(--accent); font-weight: 600; }
+      .toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
       button {
-        padding: 7px 12px;
-        border: 0;
-        border-radius: 8px;
-        background: var(--accent);
-        color: #fff;
-        font-size: 13px;
-        font-weight: 600;
-        cursor: pointer;
+        padding: 7px 12px; border: 0; border-radius: 8px; background: var(--accent);
+        color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
       }
+      button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
       button:hover { filter: brightness(0.95); }
       button:disabled { opacity: 0.5; cursor: default; }
-      table {
-        width: 100%;
-        border-collapse: collapse;
-        margin-top: 10px;
-      }
-      th, td {
-        text-align: left;
-        padding: 5px 6px;
-        border-bottom: 1px solid var(--border);
-        vertical-align: top;
-      }
+      .catalog { display: flex; gap: 12px; margin: 4px 0 10px; color: var(--muted); }
+      .catalog b { color: inherit; }
+      table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+      th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
       th { color: var(--muted); font-weight: 600; }
       td.amount { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-      td.note { color: var(--muted); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      td.note { color: var(--muted); max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .empty { color: var(--muted); margin-top: 10px; }
     </style>
   </head>
   <body>
     <header>
       <h1>Auto Spendee</h1>
-      <button id="scan">Scan transactions</button>
+      <button class="secondary" id="settings">Settings</button>
     </header>
     <p class="status">Status: <span class="value" id="status">…</span></p>
+    <div class="catalog">
+      <span><b id="c-categories">0</b> categories</span>
+      <span><b id="c-labels">0</b> labels</span>
+      <span><b id="c-wallets">0</b> wallets</span>
+    </div>
+    <div class="toolbar">
+      <button id="scan">Scan transactions</button>
+      <button class="secondary" id="refresh">Refresh catalog</button>
+    </div>
     <div id="results"></div>
     <script src="popup.js"></script>
   </body>

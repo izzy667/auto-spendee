@@ -1,15 +1,22 @@
-// Popup UI: scans the active Spendee transactions tab and shows a read-only
-// preview of what the extractor sees. No changes are written to the account.
+// Popup UI: quick status, catalog summary, a read-only Scan preview, catalog
+// refresh, and a link to the full settings page. No account data is written.
 
 import type { ContentResponse, PopupRequest } from './spendee/messages';
+import { getCatalog } from './spendee/storage';
 import type { Transaction } from './spendee/types';
 
-const statusEl = document.getElementById('status');
-const resultsEl = document.getElementById('results');
-const scanButton = document.getElementById('scan') as HTMLButtonElement | null;
+const $ = (id: string) => document.getElementById(id);
+const statusEl = $('status');
+const resultsEl = $('results');
+const scanButton = $('scan') as HTMLButtonElement | null;
+const refreshButton = $('refresh') as HTMLButtonElement | null;
 
 function setStatus(message: string): void {
   if (statusEl) statusEl.textContent = message;
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);
 }
 
 async function activeTabId(): Promise<number | null> {
@@ -21,36 +28,35 @@ async function send(tabId: number, request: PopupRequest): Promise<ContentRespon
   return chrome.tabs.sendMessage(tabId, request) as Promise<ContentResponse>;
 }
 
+async function renderCatalogCounts(): Promise<void> {
+  const catalog = await getCatalog();
+  $('c-categories')!.textContent = String(catalog.categories.length);
+  $('c-labels')!.textContent = String(catalog.labels.length);
+  $('c-wallets')!.textContent = String(catalog.wallets.length);
+}
+
 function renderTransactions(transactions: Transaction[]): void {
   if (!resultsEl) return;
   if (transactions.length === 0) {
     resultsEl.innerHTML = '<p class="empty">No transactions found on this page.</p>';
     return;
   }
-
   const rows = transactions
     .map((t) => {
       const labels = t.labels.length ? t.labels.join(', ') : '—';
       return `<tr>
         <td>${escapeHtml(t.date)}</td>
-        <td>${escapeHtml(t.categoryName)}<br><small>${escapeHtml(t.categoryId)}</small></td>
+        <td>${escapeHtml(t.categoryName)}</td>
         <td class="note" title="${escapeHtml(t.note)}">${escapeHtml(t.note)}</td>
         <td>${escapeHtml(labels)}</td>
         <td class="amount">${escapeHtml(t.amount)}</td>
       </tr>`;
     })
     .join('');
-
   resultsEl.innerHTML = `<table>
     <thead><tr><th>Date</th><th>Category</th><th>Note</th><th>Labels</th><th>Amount</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (c) =>
-    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c,
-  );
 }
 
 async function refreshStatus(): Promise<void> {
@@ -88,4 +94,26 @@ scanButton?.addEventListener('click', async () => {
   }
 });
 
+refreshButton?.addEventListener('click', async () => {
+  const tabId = await activeTabId();
+  if (tabId == null) return;
+  setStatus('Refreshing catalog…');
+  try {
+    const response = await send(tabId, { type: 'REFRESH_CATALOG' });
+    if (response.type === 'CATALOG_RESULT') {
+      await renderCatalogCounts();
+      const a = response.added;
+      const total = a.categories.length + a.labels.length + a.wallets.length;
+      setStatus(total ? `Learned ${total} new item(s)` : 'Catalog up to date');
+    } else if (response.type === 'ERROR') {
+      setStatus(`Error: ${response.message}`);
+    }
+  } catch (error) {
+    setStatus(`Error: ${error instanceof Error ? error.message : String(error)}`);
+  }
+});
+
+$('settings')?.addEventListener('click', () => chrome.runtime.openOptionsPage());
+
 void refreshStatus();
+void renderCatalogCounts();
