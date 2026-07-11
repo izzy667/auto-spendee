@@ -4,9 +4,15 @@ Chrome extension (Manifest V3, TypeScript) that will automatically update
 transaction **categories** and **labels** in the [Spendee](https://www.spendee.com/)
 web dashboard.
 
-> Status: **skeleton**. The wiring (service worker, content script, popup, build)
-> is in place and loadable in Chrome. The actual categorization logic will be
-> implemented later.
+> Status: **DOM automation engine working**. Reading the transaction list and
+> editing categories/labels through the app's own UI is implemented and
+> validated live. The classifier (decision layer) and the popup "Apply" UI are
+> the next steps. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it
+> works and why.
+
+Spendee saves transaction edits **directly to Google Firestore** (not a REST
+API), so the extension drives the app's own UI rather than calling a backend —
+this keeps every write on Spendee's normal, validated save path.
 
 ## Project layout
 
@@ -18,10 +24,18 @@ auto-spendee/
 │   └── icons/              # generated placeholder icons (16/48/128)
 ├── src/
 │   ├── background.ts       # MV3 service worker
-│   ├── content.ts          # injected into the Spendee dashboard
-│   └── popup.ts            # popup UI logic
+│   ├── content.ts          # message router (SCAN / APPLY) in the page
+│   ├── popup.ts            # popup UI logic (read-only Scan preview)
+│   └── spendee/            # DOM automation engine
+│       ├── types.ts        # Transaction, TxFingerprint, TxChange
+│       ├── dom.ts          # text/amount helpers, realClick, waitFor, emoji strip
+│       ├── extract.ts      # read-only transaction-list extraction
+│       ├── edit.ts         # openEditor / setCategory / setLabels / save / applyChange
+│       └── messages.ts     # popup ↔ content message protocol
 ├── scripts/
 │   └── gen-icons.mjs       # regenerates the placeholder icons
+├── docs/
+│   └── ARCHITECTURE.md     # design, findings, selector strategy, message protocol
 ├── build.mjs               # esbuild bundler + static asset copy
 └── dist/                   # build output (git-ignored) — load THIS in Chrome
 ```
