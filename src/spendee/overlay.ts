@@ -8,7 +8,7 @@
 // skips anything under that marker (see cellsOf), so the overlay never affects
 // extraction, learning, or editing.
 
-import { normalize } from './dom';
+import { directText, normalize } from './dom';
 import { collectTransactionRows } from './extract';
 import {
   classifyWithModel,
@@ -55,19 +55,23 @@ function stateOfKey(sugKey: string): State {
   return 'pending';
 }
 
-/** Place the badge inside the note cell's container (wide column, like label chips). */
+/**
+ * Place the badge just below the note cell, where Spendee renders the existing
+ * label chips. The note cell is the element whose *own* text is the note (it may
+ * also contain a label-chips child), so we match on directText — not on a
+ * childless node — otherwise rows that already have labels would miss the note
+ * cell and fall back to the cramped category column.
+ */
 function badgeHost(row: HTMLElement, tx: Transaction): Element | null {
-  const own = (el: Element) => !el.closest(`[${MARK}]`) && el.children.length === 0;
+  const usable = (el: Element) => !el.closest(`[${MARK}]`);
   const note = normalize(tx.note);
   if (note) {
-    const noteLeaf = [...row.querySelectorAll('*')].find((el) => own(el) && normalize(el.textContent) === note);
-    if (noteLeaf?.parentElement) return noteLeaf.parentElement;
+    const noteCell = [...row.querySelectorAll('*')].find((el) => usable(el) && directText(el) === note);
+    if (noteCell?.parentElement) return noteCell.parentElement;
   }
   const cat = normalize(tx.categoryName);
-  const catLeaf = [...row.querySelectorAll('*')]
-    .filter((el) => own(el) && normalize(el.textContent) === cat)
-    .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0];
-  return catLeaf?.parentElement ?? null;
+  const catCell = [...row.querySelectorAll('*')].find((el) => usable(el) && directText(el) === cat);
+  return catCell?.parentElement ?? null;
 }
 
 function miniButton(role: string, glyph: string, title: string, style: string): HTMLElement {
