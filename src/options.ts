@@ -3,7 +3,9 @@
 
 import type { Rule } from './spendee/classify';
 import { mergeModels, type ClassifierModel } from './spendee/learn';
-import { getModel, getStore, saveModel, saveRules } from './spendee/storage';
+import { removeItem, upsertItem, type ReviewItem } from './spendee/review';
+import { getModel, getStore, saveModel, saveRules, setStore } from './spendee/storage';
+import type { TxChange } from './spendee/types';
 import { sendToSpendee } from './ui/spendee-tab';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null;
@@ -162,15 +164,91 @@ async function classifyScreen() {
   return null;
 }
 
+// ── Retraining (declined suggestions) ──
+function renderDeclined(items: ReviewItem[]): void {
+  $('retrain-count')!.textContent = String(items.length);
+  const el = $('declined');
+  if (!el) return;
+  if (!items.length) {
+    el.innerHTML = '<p class="empty">No declined transactions.</p>';
+    return;
+  }
+  el.innerHTML = `<table>
+    <thead><tr><th>Note</th><th>Amount</th><th>Current</th><th>Category</th><th>Labels</th><th></th></tr></thead>
+    <tbody>${items
+      .map(
+        (it) => `<tr data-key="${escapeHtml(it.key)}">
+        <td title="${escapeHtml(it.note)}">${escapeHtml(it.note.slice(0, 60))}</td>
+        <td>${escapeHtml(it.amount)}</td>
+        <td class="muted">${escapeHtml(it.fromCategory)}</td>
+        <td><input type="text" data-field="category" value="${escapeHtml(it.change.category ?? '')}" placeholder="category" style="width:130px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;background:transparent;color:inherit;" /></td>
+        <td><input type="text" data-field="labels" value="${escapeHtml((it.change.labels ?? []).join(', '))}" placeholder="labels" style="width:130px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;background:transparent;color:inherit;" /></td>
+        <td style="white-space:nowrap"><button data-approve="${escapeHtml(it.key)}">Queue</button> <button class="secondary" data-reject="${escapeHtml(it.key)}">Reject</button></td>
+      </tr>`,
+      )
+      .join('')}</tbody></table>`;
+}
+
+function initRetraining(): void {
+  $('declined')?.addEventListener('click', async (e) => {
+    const approveBtn = (e.target as HTMLElement).closest('button[data-approve]') as HTMLElement | null;
+    const rejectBtn = (e.target as HTMLElement).closest('button[data-reject]') as HTMLElement | null;
+    if (rejectBtn) {
+      const key = rejectBtn.dataset.reject!;
+      const store = await getStore();
+      declined = removeItem(store.declined, key);
+      await setStore({ ...store, declined });
+      renderDeclined(declined);
+      return;
+    }
+    if (approveBtn) {
+      const key = approveBtn.dataset.approve!;
+      const item = declined.find((i) => i.key === key);
+      const row = approveBtn.closest('tr');
+      if (!item || !row) return;
+      const category = (row.querySelector('[data-field="category"]') as HTMLInputElement).value.trim();
+      const labels = (row.querySelector('[data-field="labels"]') as HTMLInputElement).value
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (!category && labels.length === 0) {
+        setStatus('Set a category or labels before queuing.');
+        return;
+      }
+      const change: TxChange = {
+        fingerprint: item.fingerprint,
+        category: category || undefined,
+        labels: labels.length ? labels : undefined,
+      };
+      const corrected: ReviewItem = { ...item, change };
+      const store = await getStore();
+      declined = removeItem(store.declined, key);
+      await setStore({ ...store, declined, approved: upsertItem(store.approved, corrected) });
+      renderDeclined(declined);
+      setStatus('Queued — run “Process approved” on the wallet screen to apply it.');
+    }
+  });
+}
+
+function activateTab(name: string): void {
+  const nav = $('tabs');
+  nav?.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('section').forEach((s) => s.classList.toggle('active', s.id === `tab-${name}`));
+}
+
 // ── State ──
 let rules: Rule[] = [];
+let declined: ReviewItem[] = [];
 
 async function load(): Promise<void> {
   const store = await getStore();
   rules = store.rules;
+  declined = store.declined;
   renderCatalog(store.catalog);
   renderRules(rules);
   renderModel(store.model);
+  renderDeclined(declined);
+  if (location.hash === '#retraining') activateTab('retraining');
 }
 
 async function refreshFromSpendee(): Promise<void> {
@@ -290,5 +368,6 @@ initTabs();
 initRuleForm();
 initRuleActions();
 initModelActions();
+initRetraining();
 $('refresh')?.addEventListener('click', refreshFromSpendee);
 void load();

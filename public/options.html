@@ -92,6 +92,7 @@
       <button data-tab="wallets">Wallets</button>
       <button data-tab="rules">Rules</button>
       <button data-tab="model">Model</button>
+      <button data-tab="retraining">Retraining</button>
     </nav>
 
     <section id="tab-categories" class="active">
@@ -137,6 +138,12 @@
         <button id="model-classify">Classify current Spendee screen</button>
       </div>
       <div id="model-predictions"></div>
+    </section>
+
+    <section id="tab-retraining">
+      <h2>Retraining — declined suggestions <span class="count" id="retrain-count"></span></h2>
+      <p class="muted">Transactions whose suggestion you declined. Correct the category and/or labels and click <b>Queue</b> to send it to the approved queue (then run “Process approved” on the wallet screen), or <b>Reject</b> to drop it.</p>
+      <div id="declined"></div>
     </section>
 
     <script src="options.js"></script>

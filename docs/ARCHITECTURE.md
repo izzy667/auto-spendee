@@ -168,8 +168,10 @@ src/
     ├── catalog.ts            # Catalog types, mergeCatalog (learning), scanWallets
     ├── classify.ts           # Rule type, matchRule, classifyTransaction, planChanges
     ├── features.ts           # shared note→key normalization + amount helpers
-    ├── learn.ts              # learned model: learnModel, classifyWithModel, predictWithModel, mergeModels
-    ├── overlay.ts            # background preview: badge each row's category with the predicted label
+    ├── learn.ts              # learned model: learnModel, classifyWithModel, explainClassification, mergeModels
+    ├── review.ts             # ReviewItem model: approve/decline queue keying + change summaries
+    ├── overlay.ts            # in-page badges: suggested change + Approve/Decline/Debug actions
+    ├── debug-panel.ts        # floating "why did it choose this?" explanation panel
     ├── storage.ts            # chrome.storage.local wrapper (catalog + rules + model)
     └── messages.ts           # popup/options ↔ content message protocol
 ```
@@ -184,6 +186,8 @@ src/
 | `PLAN` | `PLAN_RESULT { changes }` | Dry-run: apply stored **rules** to the visible list |
 | `LEARN` | `LEARN_RESULT { stats }` | Learn the visible list into the model for this wallet |
 | `CLASSIFY` | `CLASSIFY_RESULT { predictions }` | Run the **learned model** over the visible list |
+| `REVIEW_STATS` | `REVIEW_STATS_RESULT { approvedCurrentView, approvedTotal, declinedTotal }` | Counts for the popup |
+| `PROCESS_APPROVED` | `PROCESS_RESULT { processed, failed, outcomes }` | Apply approved changes for this wallet, then dequeue them |
 | `APPLY { changes }` | `APPLY_RESULT { outcomes }` | Drive the editor to write category/labels/transfer |
 
 ## Safety model
@@ -208,17 +212,30 @@ The extraction and editing logic in `src/spendee/` has been validated live on
 > yet by the loaded extension. To exercise the real extension, reload it in
 > `chrome://extensions` after `pnpm build`.
 
-## Preview overlay
+## Preview overlay & review workflow
 
-`overlay.ts` runs the learned classifier in the background and injects a small
-badge (plugin logo + predicted category, or "unknown") next to each row's
-category — a read-only hint. It re-annotates as rows lazy-load (MutationObserver)
-and when the model changes (`chrome.storage.onChanged`). **Injected nodes are
-marked `data-auto-spendee` and `cellsOf` skips anything under that marker**, so
-the overlay never affects extraction, learning, or editing (verified live: with
-the marker the extracted category/note/labels are unchanged; without it a badge
-would leak into the labels). The logo is a `web_accessible_resources` icon loaded
-via `chrome.runtime.getURL`.
+`overlay.ts` runs the learned classifier in the background and, next to each
+row's category, shows the **suggested change** (category + labels combined, or a
+transfer) with three actions: **Approve (✓)**, **Decline (✕)**, and **Debug (?)**.
+It re-annotates as rows lazy-load (MutationObserver) and when the model changes
+(`chrome.storage.onChanged`). **Injected nodes are marked `data-auto-spendee` and
+`cellsOf` skips anything under that marker**, so the overlay never affects
+extraction, learning, or editing (verified live). The logo is a
+`web_accessible_resources` icon loaded via `chrome.runtime.getURL`.
+
+- The badge only shows Approve/Decline when there is a real change to make
+  (confident suggestion that differs from the current category, or labels to
+  add); otherwise it shows a muted "✓ agrees" or "unknown", plus the Debug icon.
+- **Approve** queues the change into `store.approved` (green); **Decline** sends
+  it to `store.declined` (for retraining). Both toggle back to pending, so the
+  user can undo. State is keyed by `walletId + fingerprint` and restored on load.
+- The **popup** shows approved (this screen / total) and declined counts, and a
+  **Process approved** button that applies the approved changes for the wallet
+  via `applyChange` and dequeues them.
+- The **options → Retraining** tab lists declined items; the user corrects the
+  category/labels (→ moves to the approved queue) or rejects them (dropped).
+- Debug opens `debug-panel.ts` with the full reasoning (`explainClassification`):
+  matched patterns with counts/amounts, per-category scores, label fractions.
 
 ## Not built yet (next steps)
 

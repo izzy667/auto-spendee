@@ -12,6 +12,8 @@ export type PopupRequest =
   | { type: 'PLAN' }
   | { type: 'LEARN' }
   | { type: 'CLASSIFY' }
+  | { type: 'REVIEW_STATS' }
+  | { type: 'PROCESS_APPROVED' }
   | { type: 'APPLY'; changes: TxChange[] };
 
 /** Per-change outcome for an APPLY request. */
@@ -28,6 +30,8 @@ export type ContentResponse =
   | { type: 'PLAN_RESULT'; ok: true; changes: ClassifyResult[] }
   | { type: 'LEARN_RESULT'; ok: true; stats: LearnStats }
   | { type: 'CLASSIFY_RESULT'; ok: true; predictions: ModelPrediction[] }
+  | { type: 'REVIEW_STATS_RESULT'; ok: true; approvedCurrentView: number; approvedTotal: number; declinedTotal: number }
+  | { type: 'PROCESS_RESULT'; ok: true; processed: number; failed: number; outcomes: ApplyOutcome[] }
   | { type: 'APPLY_RESULT'; ok: true; outcomes: ApplyOutcome[] }
   | { type: 'ERROR'; ok: false; message: string };
 

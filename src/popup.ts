@@ -10,6 +10,7 @@ const statusEl = $('status');
 const resultsEl = $('results');
 const scanButton = $('scan') as HTMLButtonElement | null;
 const refreshButton = $('refresh') as HTMLButtonElement | null;
+const processButton = $('process') as HTMLButtonElement | null;
 
 function setStatus(message: string): void {
   if (statusEl) statusEl.textContent = message;
@@ -133,7 +134,45 @@ $('learn')?.addEventListener('click', async () => {
   }
 });
 
+async function refreshReviewStats(): Promise<void> {
+  const tabId = await activeTabId();
+  if (tabId == null) return;
+  try {
+    const response = await send(tabId, { type: 'REVIEW_STATS' });
+    if (response.type === 'REVIEW_STATS_RESULT') {
+      $('r-approved-view')!.textContent = String(response.approvedCurrentView);
+      $('r-approved-total')!.textContent = String(response.approvedTotal);
+      $('r-declined')!.textContent = String(response.declinedTotal);
+      if (processButton) processButton.disabled = response.approvedCurrentView === 0;
+    }
+  } catch {
+    // Not on a Spendee tab — leave counts at 0.
+  }
+}
+
+processButton?.addEventListener('click', async () => {
+  const tabId = await activeTabId();
+  if (tabId == null) return;
+  setStatus('Processing approved changes…');
+  try {
+    const response = await send(tabId, { type: 'PROCESS_APPROVED' });
+    if (response.type === 'PROCESS_RESULT') {
+      setStatus(`Processed ${response.processed}, failed ${response.failed}.`);
+      await refreshReviewStats();
+    } else if (response.type === 'ERROR') {
+      setStatus(`Error: ${response.message}`);
+    }
+  } catch (error) {
+    setStatus(`Error: ${error instanceof Error ? error.message : String(error)}`);
+  }
+});
+
+$('retraining')?.addEventListener('click', () => {
+  void chrome.tabs.create({ url: chrome.runtime.getURL('options.html#retraining') });
+});
+
 $('settings')?.addEventListener('click', () => chrome.runtime.openOptionsPage());
 
 void refreshStatus();
 void renderCatalogCounts();
+void refreshReviewStats();

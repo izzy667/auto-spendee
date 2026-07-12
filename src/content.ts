@@ -9,7 +9,7 @@
 import { mergeCatalog, scanWallets } from './spendee/catalog';
 import { planChanges } from './spendee/classify';
 import { applyChange } from './spendee/edit';
-import { extractTransactions, loadAllRows } from './spendee/extract';
+import { collectTransactionRows, extractTransactions, loadAllRows } from './spendee/extract';
 import { learnModel, predictWithModel } from './spendee/learn';
 import { startAutoClassifier } from './spendee/overlay';
 import {
@@ -19,7 +19,8 @@ import {
   type ContentResponse,
   type PopupRequest,
 } from './spendee/messages';
-import { getModel, getRules, getStore, saveCatalog, saveModel } from './spendee/storage';
+import { reviewKey } from './spendee/review';
+import { getModel, getRules, getStore, saveCatalog, saveModel, setStore } from './spendee/storage';
 
 console.log('[Auto Spendee] Content script loaded on', location.href);
 
@@ -107,6 +108,58 @@ chrome.runtime.onMessage.addListener(
             await loadAllRows();
             const predictions = predictWithModel(extractTransactions(), await getModel(), walletId);
             sendResponse({ type: 'CLASSIFY_RESULT', ok: true, predictions });
+          })();
+          return true;
+        }
+
+        case 'REVIEW_STATS': {
+          (async () => {
+            const store = await getStore();
+            const walletId = currentWalletId();
+            let approvedCurrentView = 0;
+            if (walletId && isTransactionsPage()) {
+              const keys = new Set(collectTransactionRows().map((r) => reviewKey(walletId, r.transaction)));
+              approvedCurrentView = store.approved.filter((i) => keys.has(i.key)).length;
+            }
+            sendResponse({
+              type: 'REVIEW_STATS_RESULT',
+              ok: true,
+              approvedCurrentView,
+              approvedTotal: store.approved.length,
+              declinedTotal: store.declined.length,
+            });
+          })();
+          return true;
+        }
+
+        case 'PROCESS_APPROVED': {
+          const walletId = currentWalletId();
+          if (!isTransactionsPage() || !walletId) {
+            sendResponse({ type: 'ERROR', ok: false, message: 'Open a wallet transactions page first.' });
+            return false;
+          }
+          (async () => {
+            await loadAllRows();
+            const keys = new Set(collectTransactionRows().map((r) => reviewKey(walletId, r.transaction)));
+            const store = await getStore();
+            const todo = store.approved.filter((i) => i.walletId === walletId && keys.has(i.key));
+            const outcomes: ApplyOutcome[] = [];
+            let processed = 0;
+            let failed = 0;
+            const done = new Set<string>();
+            for (const item of todo) {
+              const result = await applyChange(item.change);
+              outcomes.push({ change: item.change, ok: result.ok, message: result.message });
+              if (result.ok) {
+                processed += 1;
+                done.add(item.key);
+              } else {
+                failed += 1;
+              }
+            }
+            const fresh = await getStore();
+            await setStore({ ...fresh, approved: fresh.approved.filter((i) => !done.has(i.key)) });
+            sendResponse({ type: 'PROCESS_RESULT', ok: true, processed, failed, outcomes });
           })();
           return true;
         }
