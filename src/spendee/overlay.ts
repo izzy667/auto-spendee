@@ -19,7 +19,6 @@ import {
 } from './learn';
 import { currentWalletId, isTransactionsPage } from './messages';
 import {
-  buildSuggestions,
   makeSuggestion,
   removeSuggestion,
   suggestionKey,
@@ -55,23 +54,23 @@ function stateOfKey(sugKey: string): State {
   return 'pending';
 }
 
-/**
- * Place the badge just below the note cell, where Spendee renders the existing
- * label chips. The note cell is the element whose *own* text is the note (it may
- * also contain a label-chips child), so we match on directText — not on a
- * childless node — otherwise rows that already have labels would miss the note
- * cell and fall back to the cramped category column.
- */
-function badgeHost(row: HTMLElement, tx: Transaction): Element | null {
-  const usable = (el: Element) => !el.closest(`[${MARK}]`);
-  const note = normalize(tx.note);
-  if (note) {
-    const noteCell = [...row.querySelectorAll('*')].find((el) => usable(el) && directText(el) === note);
-    if (noteCell?.parentElement) return noteCell.parentElement;
-  }
-  const cat = normalize(tx.categoryName);
-  const catCell = [...row.querySelectorAll('*')].find((el) => usable(el) && directText(el) === cat);
-  return catCell?.parentElement ?? null;
+/** The container of the cell whose *own* text equals `value` (matched via
+ *  directText so cells that also hold child chips still match). */
+function cellParent(row: HTMLElement, value: string): Element | null {
+  const target = normalize(value);
+  if (!target) return null;
+  const cell = [...row.querySelectorAll('*')].find((el) => !el.closest(`[${MARK}]`) && directText(el) === target);
+  return cell?.parentElement ?? null;
+}
+
+/** Category suggestion + Debug live under the category name. */
+function categoryHost(row: HTMLElement, tx: Transaction): Element | null {
+  return cellParent(row, tx.categoryName);
+}
+
+/** Label suggestions live under the note, next to the existing label chips. */
+function labelsHost(row: HTMLElement, tx: Transaction): Element | null {
+  return cellParent(row, tx.note);
 }
 
 function miniButton(role: string, glyph: string, title: string, style: string): HTMLElement {
@@ -128,40 +127,64 @@ function makePill(kind: SuggestionKind, value: string, transfer: boolean, state:
   return pill;
 }
 
-function makeBadge(tx: Transaction): HTMLElement {
-  const outcome = classifyWithModel(tx, model, currentWallet ?? '');
-  const change = outcomeToChange(tx, outcome);
-
+function emptyBadge(): HTMLElement {
   const badge = document.createElement('div');
   badge.setAttribute(MARK, 'badge');
-  badge.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;';
-  badge.append(logoImg());
+  badge.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:5px;';
+  return badge;
+}
 
-  if (change === null) {
-    const agrees = outcome.category !== undefined;
-    const text = document.createElement('span');
-    text.textContent = agrees ? 'matches' : 'unknown';
-    text.style.cssText = 'color:#6b7280;font-size:11px;font-weight:600;';
-    text.title = agrees ? 'Classifier agrees with the current category' : 'No confident suggestion';
-    badge.append(text);
-  } else {
-    const txKey = txKeyFor(tx);
-    for (const s of buildSuggestions(currentWallet ?? '', tx, change, 0)) {
-      badge.append(makePill(s.kind, s.value, s.transfer, stateOfKey(suggestionKey(txKey, s.kind, s.value))));
-    }
-  }
-
+function debugButton(): HTMLElement {
   const debug = miniButton('debug', '?', 'Why did the classifier choose this?', 'background:transparent;color:#6b7280;border:1px solid rgba(107,114,128,0.45);');
   debug.style.width = '18px';
   debug.style.height = '18px';
-  badge.append(debug);
+  return debug;
+}
+
+/** Category column: the category/transfer suggestion pill (or muted state) + Debug. */
+function makeCategoryBadge(tx: Transaction): HTMLElement {
+  const outcome = classifyWithModel(tx, model, currentWallet ?? '');
+  const change = outcomeToChange(tx, outcome);
+  const badge = emptyBadge();
+  badge.append(logoImg());
+
+  const value = change?.transfer ? change.transfer.toWallet : change?.category;
+  if (value) {
+    const transfer = !!change?.transfer;
+    const key = suggestionKey(txKeyFor(tx), 'category', value);
+    badge.append(makePill('category', value, transfer, stateOfKey(key)));
+  } else {
+    const text = document.createElement('span');
+    text.textContent = outcome.category !== undefined ? 'matches' : 'unknown';
+    text.style.cssText = 'color:#6b7280;font-size:11px;font-weight:600;';
+    text.title = outcome.category !== undefined ? 'Classifier agrees with the current category' : 'No confident suggestion';
+    badge.append(text);
+  }
+
+  badge.append(debugButton());
+  return badge;
+}
+
+/** Note column: one pill per suggested label (or null if none). */
+function makeLabelsBadge(tx: Transaction): HTMLElement | null {
+  const outcome = classifyWithModel(tx, model, currentWallet ?? '');
+  const change = outcomeToChange(tx, outcome);
+  const labels = change?.labels ?? [];
+  if (labels.length === 0) return null;
+  const badge = emptyBadge();
+  badge.append(logoImg());
+  const txKey = txKeyFor(tx);
+  for (const label of labels) {
+    badge.append(makePill('label', label, false, stateOfKey(suggestionKey(txKey, 'label', label))));
+  }
   return badge;
 }
 
 function renderRow(row: HTMLElement, tx: Transaction): void {
   row.querySelectorAll(`[${MARK}="badge"]`).forEach((b) => b.remove());
-  const host = badgeHost(row, tx);
-  if (host) host.appendChild(makeBadge(tx));
+  categoryHost(row, tx)?.appendChild(makeCategoryBadge(tx));
+  const labelsBadge = makeLabelsBadge(tx);
+  if (labelsBadge) labelsHost(row, tx)?.appendChild(labelsBadge);
 }
 
 function clearBadges(): void {
