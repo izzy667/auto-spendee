@@ -74,14 +74,28 @@ function labelsHost(row: HTMLElement, tx: Transaction): Element | null {
   return cellParent(row, tx.note);
 }
 
-function miniButton(role: string, glyph: string, title: string, style: string): HTMLElement {
+function iconButton(role: string, title: string, style: string): HTMLButtonElement {
   const b = document.createElement('button');
   b.setAttribute(MARK, role);
   b.title = title;
-  b.textContent = glyph;
   b.style.cssText =
-    'border:0;cursor:pointer;width:17px;height:17px;border-radius:50%;font-size:11px;line-height:17px;text-align:center;padding:0;flex:0 0 auto;font-weight:700;' +
+    'box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;padding:0;cursor:pointer;font-size:11px;font-weight:700;line-height:1;flex:0 0 auto;' +
     style;
+  return b;
+}
+
+function glyphButton(role: string, glyph: string, title: string, style: string): HTMLButtonElement {
+  const b = iconButton(role, title, style);
+  b.textContent = glyph;
+  return b;
+}
+
+const TRASH_SVG =
+  '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m1 0v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V7"/></svg>';
+
+function trashButton(style: string): HTMLButtonElement {
+  const b = iconButton('dismiss', 'Dismiss — ignore this suggestion (no retraining)', style);
+  b.innerHTML = TRASH_SVG;
   return b;
 }
 
@@ -115,23 +129,23 @@ function buttonGroup(state: State): HTMLElement {
   group.style.cssText = 'display:inline-flex;align-items:center;gap:4px;';
   if (state !== 'declined') {
     group.append(
-      miniButton(
+      glyphButton(
         'approve', '✓',
         state === 'approved' ? 'Approved (click to undo)' : 'Approve',
-        state === 'approved' ? 'background:#24c6a0;color:#fff;' : 'background:transparent;color:#0f9b7d;border:1px solid #24c6a0;',
+        state === 'approved' ? 'background:#24c6a0;color:#fff;border:1px solid #24c6a0;' : 'background:#fff;color:#0f9b7d;border:1px solid #24c6a0;',
       ),
     );
   }
   if (state !== 'approved') {
     group.append(
-      miniButton(
+      glyphButton(
         'decline', '✕',
         state === 'declined' ? 'Declined — sent to retraining (click to undo)' : 'Decline — send to retraining',
-        state === 'declined' ? 'background:#ef4444;color:#fff;' : 'background:transparent;color:#b91c1c;border:1px solid #ef4444;',
+        state === 'declined' ? 'background:#ef4444;color:#fff;border:1px solid #ef4444;' : 'background:#fff;color:#b91c1c;border:1px solid #ef4444;',
       ),
     );
   }
-  group.append(miniButton('dismiss', '🗑', 'Dismiss — ignore this suggestion (no retraining)', 'background:transparent;color:#9ca3af;border:1px solid rgba(107,114,128,0.4);font-size:9px;'));
+  group.append(trashButton('background:#fff;color:#9ca3af;border:1px solid rgba(107,114,128,0.4);'));
   return group;
 }
 
@@ -155,10 +169,7 @@ function emptyBadge(): HTMLElement {
 }
 
 function debugButton(): HTMLElement {
-  const debug = miniButton('debug', '?', 'Why did the classifier choose this?', 'background:transparent;color:#6b7280;border:1px solid rgba(107,114,128,0.45);');
-  debug.style.width = '18px';
-  debug.style.height = '18px';
-  return debug;
+  return glyphButton('debug', '?', 'Why did the classifier choose this?', 'background:#fff;color:#6b7280;border:1px solid rgba(107,114,128,0.45);');
 }
 
 /** Category column: category/transfer pill on the first line, its buttons on a new line. */
@@ -182,8 +193,10 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
     badge.dataset.asKind = 'category';
     badge.dataset.asValue = value;
     badge.dataset.asTransfer = change?.transfer ? '1' : '';
-    head.append(pillText('category', value, state), debugButton());
-    badge.append(head, buttonGroup(state)); // buttons on their own line
+    head.append(pillText('category', value, state));
+    const actions = buttonGroup(state);
+    actions.append(debugButton()); // ? shares the buttons line
+    badge.append(head, actions);
   } else {
     if (!value) {
       const text = document.createElement('span');
