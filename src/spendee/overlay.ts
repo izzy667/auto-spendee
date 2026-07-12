@@ -36,6 +36,7 @@ const MARK = 'data-auto-spendee';
 let model: ClassifierModel = emptyModel();
 let approvedKeys = new Set<string>();
 let declinedKeys = new Set<string>();
+let dismissedKeys = new Set<string>();
 let currentWallet: string | null = null;
 let scheduled = false;
 let observer: MutationObserver | null = null;
@@ -110,20 +111,28 @@ function makePill(kind: SuggestionKind, value: string, transfer: boolean, state:
   text.style.cssText = `color:${col};margin-right:2px;${state === 'declined' ? 'text-decoration:line-through;' : ''}`;
   pill.append(text);
 
-  pill.append(
-    miniButton(
-      'approve',
-      '✓',
-      state === 'approved' ? 'Approved (click to undo)' : 'Approve',
-      state === 'approved' ? 'background:#24c6a0;color:#fff;' : 'background:transparent;color:#0f9b7d;border:1px solid #24c6a0;',
-    ),
-    miniButton(
-      'decline',
-      '✕',
-      state === 'declined' ? 'Declined (click to undo)' : 'Decline',
-      state === 'declined' ? 'background:#ef4444;color:#fff;' : 'background:transparent;color:#b91c1c;border:1px solid #ef4444;',
-    ),
-  );
+  // Approve is hidden once declined; Decline is hidden once approved.
+  if (state !== 'declined') {
+    pill.append(
+      miniButton(
+        'approve',
+        '✓',
+        state === 'approved' ? 'Approved (click to undo)' : 'Approve',
+        state === 'approved' ? 'background:#24c6a0;color:#fff;' : 'background:transparent;color:#0f9b7d;border:1px solid #24c6a0;',
+      ),
+    );
+  }
+  if (state !== 'approved') {
+    pill.append(
+      miniButton(
+        'decline',
+        '✕',
+        state === 'declined' ? 'Declined — sent to retraining (click to undo)' : 'Decline — send to retraining',
+        state === 'declined' ? 'background:#ef4444;color:#fff;' : 'background:transparent;color:#b91c1c;border:1px solid #ef4444;',
+      ),
+    );
+  }
+  pill.append(miniButton('dismiss', '🗑', 'Dismiss — ignore this suggestion (no retraining)', 'background:transparent;color:#9ca3af;border:1px solid rgba(107,114,128,0.4);font-size:9px;'));
   return pill;
 }
 
@@ -149,10 +158,12 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
   badge.append(logoImg());
 
   const value = change?.transfer ? change.transfer.toWallet : change?.category;
-  if (value) {
+  const categoryKey = value ? suggestionKey(txKeyFor(tx), 'category', value) : '';
+  if (value && !dismissedKeys.has(categoryKey)) {
     const transfer = !!change?.transfer;
-    const key = suggestionKey(txKeyFor(tx), 'category', value);
-    badge.append(makePill('category', value, transfer, stateOfKey(key)));
+    badge.append(makePill('category', value, transfer, stateOfKey(categoryKey)));
+  } else if (value && dismissedKeys.has(categoryKey)) {
+    // Dismissed — show nothing but the debug affordance.
   } else {
     const text = document.createElement('span');
     text.textContent = outcome.category !== undefined ? 'matches' : 'unknown';
@@ -169,11 +180,11 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
 function makeLabelsBadge(tx: Transaction): HTMLElement | null {
   const outcome = classifyWithModel(tx, model, currentWallet ?? '');
   const change = outcomeToChange(tx, outcome);
-  const labels = change?.labels ?? [];
+  const txKey = txKeyFor(tx);
+  const labels = (change?.labels ?? []).filter((label) => !dismissedKeys.has(suggestionKey(txKey, 'label', label)));
   if (labels.length === 0) return null;
   const badge = emptyBadge();
   badge.append(logoImg());
-  const txKey = txKeyFor(tx);
   for (const label of labels) {
     badge.append(makePill('label', label, false, stateOfKey(suggestionKey(txKey, 'label', label))));
   }
@@ -222,7 +233,9 @@ function findRow(node: Element): { element: HTMLElement; transaction: Transactio
   return collectTransactionRows().find((r) => r.element.contains(node)) ?? null;
 }
 
-async function toggleSuggestion(tx: Transaction, kind: SuggestionKind, value: string, transfer: boolean, action: 'approve' | 'decline'): Promise<void> {
+type Action = 'approve' | 'decline' | 'dismiss';
+
+async function applyAction(tx: Transaction, kind: SuggestionKind, value: string, transfer: boolean, action: Action): Promise<void> {
   if (!currentWallet) return;
   const s = makeSuggestion(
     currentWallet,
@@ -234,26 +247,29 @@ async function toggleSuggestion(tx: Transaction, kind: SuggestionKind, value: st
     Date.now(),
   );
   const current = stateOfKey(s.key);
-  const next: State = action === 'approve' ? (current === 'approved' ? 'pending' : 'approved') : current === 'declined' ? 'pending' : 'declined';
-
   const store = await getStore();
   let approved = removeSuggestion(store.approved, s.key);
   let declined = removeSuggestion(store.declined, s.key);
-  if (next === 'approved') approved = upsertSuggestion(approved, s);
-  if (next === 'declined') declined = upsertSuggestion(declined, s);
-  await setStore({ ...store, approved, declined });
+  let dismissed = store.dismissed.filter((k) => k !== s.key);
+
+  if (action === 'approve' && current !== 'approved') approved = upsertSuggestion(approved, s);
+  else if (action === 'decline' && current !== 'declined') declined = upsertSuggestion(declined, s);
+  else if (action === 'dismiss') dismissed = [...dismissed, s.key];
+
+  await setStore({ ...store, approved, declined, dismissed });
   approvedKeys = new Set(approved.map((i) => i.key));
   declinedKeys = new Set(declined.map((i) => i.key));
+  dismissedKeys = new Set(dismissed);
 }
 
-async function onPillAction(button: Element, action: 'approve' | 'decline'): Promise<void> {
+async function onPillAction(button: Element, action: Action): Promise<void> {
   const pill = button.closest(`[${MARK}="pill"]`) as HTMLElement | null;
   const found = findRow(button);
   if (!pill || !found) return;
   const kind = (pill.dataset.asKind as SuggestionKind) ?? 'category';
   const value = pill.dataset.asValue ?? '';
   const transfer = pill.dataset.asTransfer === '1';
-  await toggleSuggestion(found.transaction, kind, value, transfer, action);
+  await applyAction(found.transaction, kind, value, transfer, action);
   observer?.disconnect();
   renderRow(found.element, found.transaction);
   observer?.observe(document.documentElement, { childList: true, subtree: true });
@@ -268,6 +284,7 @@ async function refreshFromStore(): Promise<{ modelChanged: boolean }> {
   model = store.model;
   approvedKeys = new Set(store.approved.map((i) => i.key));
   declinedKeys = new Set(store.declined.map((i) => i.key));
+  dismissedKeys = new Set(store.dismissed);
   return { modelChanged };
 }
 
@@ -300,7 +317,7 @@ export async function startAutoClassifier(): Promise<void> {
       if (role === 'debug') {
         const found = findRow(overlayNode);
         if (found && currentWallet) showDebugPanel(explainClassification(found.transaction, model, currentWallet));
-      } else if (role === 'approve' || role === 'decline') {
+      } else if (role === 'approve' || role === 'decline' || role === 'dismiss') {
         void onPillAction(overlayNode, role);
       }
     },

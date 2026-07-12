@@ -17,10 +17,12 @@ export interface Store {
   approved: Suggestion[];
   /** Suggestions the user declined — kept for the retraining view. */
   declined: Suggestion[];
+  /** Suggestion keys the user dismissed — ignored (not shown, not retrained). */
+  dismissed: string[];
 }
 
 function defaults(): Store {
-  return { catalog: emptyCatalog(), rules: [], model: emptyModel(), approved: [], declined: [] };
+  return { catalog: emptyCatalog(), rules: [], model: emptyModel(), approved: [], declined: [], dismissed: [] };
 }
 
 export async function getStore(): Promise<Store> {
@@ -32,6 +34,7 @@ export async function getStore(): Promise<Store> {
     model: raw.model ?? emptyModel(),
     approved: raw.approved ?? [],
     declined: raw.declined ?? [],
+    dismissed: raw.dismissed ?? [],
   };
 }
 
