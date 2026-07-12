@@ -22,7 +22,6 @@ import {
   makeSuggestion,
   removeSuggestion,
   suggestionKey,
-  summarizeSuggestion,
   txKeyOf,
   upsertSuggestion,
   type SuggestionKind,
@@ -109,7 +108,16 @@ function logoImg(): HTMLElement {
   return icon;
 }
 
-/** State-coloured chip holding just the suggestion text (no buttons inside). */
+/** Light box wrapping the overlay so it stands apart from the row. */
+const BADGE_BOX = 'margin-top:8px;background:rgba(107,114,128,0.08);padding:4px 8px;border-radius:8px;';
+
+function truncate(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+/** State-coloured chip holding just the suggestion text (no buttons inside).
+ *  Categories show the name (no leading arrow), truncated to 10 chars with the
+ *  full value on hover; labels keep the "+ " prefix. */
 function pillText(kind: SuggestionKind, value: string, state: State): HTMLElement {
   const pill = document.createElement('span');
   pill.setAttribute(MARK, 'pill');
@@ -117,7 +125,8 @@ function pillText(kind: SuggestionKind, value: string, state: State): HTMLElemen
   const bg = state === 'approved' ? 'rgba(36,198,160,0.14)' : state === 'declined' ? 'rgba(239,68,68,0.10)' : '#fff';
   const col = state === 'approved' ? '#0f9b7d' : state === 'declined' ? '#b91c1c' : '#374151';
   pill.style.cssText = `display:inline-flex;align-items:center;padding:2px 9px;border-radius:13px;border:1px solid ${border};background:${bg};font-size:11px;font-weight:600;color:${col};${state === 'declined' ? 'text-decoration:line-through;' : ''}`;
-  pill.textContent = summarizeSuggestion({ kind, value });
+  pill.textContent = kind === 'category' ? truncate(value, 10) : `+ ${value}`;
+  pill.title = value;
   return pill;
 }
 
@@ -164,7 +173,7 @@ function makeLabelUnit(value: string, state: State): HTMLElement {
 function emptyBadge(): HTMLElement {
   const badge = document.createElement('div');
   badge.setAttribute(MARK, 'badge');
-  badge.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:5px;';
+  badge.style.cssText = `display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;${BADGE_BOX}`;
   return badge;
 }
 
@@ -179,7 +188,7 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
 
   const badge = document.createElement('div');
   badge.setAttribute(MARK, 'badge');
-  badge.style.cssText = 'display:flex;flex-direction:column;align-items:flex-start;gap:3px;margin-top:5px;';
+  badge.style.cssText = `display:inline-flex;flex-direction:column;align-items:flex-start;gap:3px;${BADGE_BOX}`;
 
   const head = document.createElement('div');
   head.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:5px;';
