@@ -11,6 +11,7 @@ import { planChanges } from './spendee/classify';
 import { applyChange } from './spendee/edit';
 import { extractTransactions, loadAllRows } from './spendee/extract';
 import { learnModel, predictWithModel } from './spendee/learn';
+import { startAutoClassifier } from './spendee/overlay';
 import {
   currentWalletId,
   isTransactionsPage,
@@ -21,6 +22,9 @@ import {
 import { getModel, getRules, getStore, saveCatalog, saveModel } from './spendee/storage';
 
 console.log('[Auto Spendee] Content script loaded on', location.href);
+
+// Background preview overlay: annotate rows with the predicted category.
+void startAutoClassifier();
 
 chrome.runtime.onMessage.addListener(
   (message: PopupRequest, _sender, sendResponse: (response: ContentResponse) => void) => {

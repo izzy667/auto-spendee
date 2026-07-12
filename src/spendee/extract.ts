@@ -111,10 +111,12 @@ export async function loadAllRows(
   return lastCount;
 }
 
-/** "Cell" elements (those holding their own text) sorted left→right. */
+/** "Cell" elements (those holding their own text) sorted left→right.
+ *  Skips anything under our own injected overlay (`data-auto-spendee`) so the
+ *  preview badges never leak into extraction. */
 function cellsOf(row: Element): Cell[] {
   return [...row.querySelectorAll('*')]
-    .filter((el) => directText(el).length > 0)
+    .filter((el) => !el.closest('[data-auto-spendee]') && directText(el).length > 0)
     .map((el) => {
       const r = el.getBoundingClientRect();
       return { x: Math.round(r.left), width: Math.round(r.width), text: directText(el) };

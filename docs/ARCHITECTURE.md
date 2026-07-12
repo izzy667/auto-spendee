@@ -169,6 +169,7 @@ src/
     ├── classify.ts           # Rule type, matchRule, classifyTransaction, planChanges
     ├── features.ts           # shared note→key normalization + amount helpers
     ├── learn.ts              # learned model: learnModel, classifyWithModel, predictWithModel, mergeModels
+    ├── overlay.ts            # background preview: badge each row's category with the predicted label
     ├── storage.ts            # chrome.storage.local wrapper (catalog + rules + model)
     └── messages.ts           # popup/options ↔ content message protocol
 ```
@@ -206,6 +207,18 @@ The extraction and editing logic in `src/spendee/` has been validated live on
 > Note: those live changes were driven by the injected port for validation, not
 > yet by the loaded extension. To exercise the real extension, reload it in
 > `chrome://extensions` after `pnpm build`.
+
+## Preview overlay
+
+`overlay.ts` runs the learned classifier in the background and injects a small
+badge (plugin logo + predicted category, or "unknown") next to each row's
+category — a read-only hint. It re-annotates as rows lazy-load (MutationObserver)
+and when the model changes (`chrome.storage.onChanged`). **Injected nodes are
+marked `data-auto-spendee` and `cellsOf` skips anything under that marker**, so
+the overlay never affects extraction, learning, or editing (verified live: with
+the marker the extracted category/note/labels are unchanged; without it a badge
+would leak into the labels). The logo is a `web_accessible_resources` icon loaded
+via `chrome.runtime.getURL`.
 
 ## Not built yet (next steps)
 
