@@ -267,11 +267,21 @@ function initModelActions(): void {
     }
   });
   $('model-classify')?.addEventListener('click', async () => {
-    setStatus('Classifying current Spendee screen…');
-    const predictions = await classifyScreen();
-    if (predictions) {
+    setStatus('Classifying current Spendee screen… (loading the full list can take a few seconds)');
+    try {
+      const predictions = await classifyScreen();
+      if (!predictions) return; // classifyScreen already reported an ERROR response
       renderPredictions(predictions);
-      setStatus(`Classified ${predictions.length} transaction(s).`);
+      const proposed = predictions.filter((p) => p.change && !p.outcome.uncertain).length;
+      const uncertain = predictions.filter((p) => p.outcome.uncertain).length;
+      setStatus(
+        `Classified ${predictions.length} transaction(s): ${proposed} proposed, ${uncertain} uncertain.` +
+          (proposed + uncertain === 0 ? ' Nothing to change — this screen may already be classified, or has no learned precedent.' : ''),
+      );
+    } catch (error) {
+      setStatus(
+        `Cannot reach a Spendee transactions tab. Open app.spendee.com, reload that page (extension reloads don't update already-open tabs), then retry. [${error instanceof Error ? error.message : String(error)}]`,
+      );
     }
   });
 }
