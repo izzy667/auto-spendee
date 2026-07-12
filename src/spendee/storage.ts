@@ -5,7 +5,7 @@
 import { emptyCatalog, type Catalog } from './catalog';
 import type { Rule } from './classify';
 import { emptyModel, type ClassifierModel } from './learn';
-import type { ReviewItem } from './review';
+import type { Suggestion } from './review';
 
 const STORE_KEY = 'autoSpendee';
 
@@ -14,9 +14,9 @@ export interface Store {
   rules: Rule[];
   model: ClassifierModel;
   /** Suggestions the user approved — queued to apply to Spendee. */
-  approved: ReviewItem[];
+  approved: Suggestion[];
   /** Suggestions the user declined — kept for the retraining view. */
-  declined: ReviewItem[];
+  declined: Suggestion[];
 }
 
 function defaults(): Store {
@@ -66,12 +66,12 @@ export async function saveModel(model: ClassifierModel): Promise<void> {
   await setStore({ ...store, model });
 }
 
-export async function saveApproved(approved: ReviewItem[]): Promise<void> {
+export async function saveApproved(approved: Suggestion[]): Promise<void> {
   const store = await getStore();
   await setStore({ ...store, approved });
 }
 
-export async function saveDeclined(declined: ReviewItem[]): Promise<void> {
+export async function saveDeclined(declined: Suggestion[]): Promise<void> {
   const store = await getStore();
   await setStore({ ...store, declined });
 }

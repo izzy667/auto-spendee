@@ -19,7 +19,7 @@ import {
   type ContentResponse,
   type PopupRequest,
 } from './spendee/messages';
-import { reviewKey } from './spendee/review';
+import { changeFromSuggestions, distinctTransactions, groupByTransaction, txKeyOf } from './spendee/review';
 import { getModel, getRules, getStore, saveCatalog, saveModel, setStore } from './spendee/storage';
 
 console.log('[Auto Spendee] Content script loaded on', location.href);
@@ -118,15 +118,15 @@ chrome.runtime.onMessage.addListener(
             const walletId = currentWalletId();
             let approvedCurrentView = 0;
             if (walletId && isTransactionsPage()) {
-              const keys = new Set(collectTransactionRows().map((r) => reviewKey(walletId, r.transaction)));
-              approvedCurrentView = store.approved.filter((i) => keys.has(i.key)).length;
+              const rowKeys = new Set(collectTransactionRows().map((r) => txKeyOf(walletId, r.transaction)));
+              approvedCurrentView = distinctTransactions(store.approved.filter((s) => rowKeys.has(s.txKey)));
             }
             sendResponse({
               type: 'REVIEW_STATS_RESULT',
               ok: true,
               approvedCurrentView,
-              approvedTotal: store.approved.length,
-              declinedTotal: store.declined.length,
+              approvedTotal: distinctTransactions(store.approved),
+              declinedTotal: distinctTransactions(store.declined),
             });
           })();
           return true;
@@ -140,25 +140,27 @@ chrome.runtime.onMessage.addListener(
           }
           (async () => {
             await loadAllRows();
-            const keys = new Set(collectTransactionRows().map((r) => reviewKey(walletId, r.transaction)));
+            const rowKeys = new Set(collectTransactionRows().map((r) => txKeyOf(walletId, r.transaction)));
             const store = await getStore();
-            const todo = store.approved.filter((i) => i.walletId === walletId && keys.has(i.key));
+            const groups = groupByTransaction(store.approved.filter((s) => s.walletId === walletId && rowKeys.has(s.txKey)));
             const outcomes: ApplyOutcome[] = [];
             let processed = 0;
             let failed = 0;
             const done = new Set<string>();
-            for (const item of todo) {
-              const result = await applyChange(item.change);
-              outcomes.push({ change: item.change, ok: result.ok, message: result.message });
+            for (const [txKey, suggestions] of groups) {
+              const change = changeFromSuggestions(suggestions);
+              if (!change) continue;
+              const result = await applyChange(change);
+              outcomes.push({ change, ok: result.ok, message: result.message });
               if (result.ok) {
                 processed += 1;
-                done.add(item.key);
+                done.add(txKey);
               } else {
                 failed += 1;
               }
             }
             const fresh = await getStore();
-            await setStore({ ...fresh, approved: fresh.approved.filter((i) => !done.has(i.key)) });
+            await setStore({ ...fresh, approved: fresh.approved.filter((s) => !done.has(s.txKey)) });
             sendResponse({ type: 'PROCESS_RESULT', ok: true, processed, failed, outcomes });
           })();
           return true;

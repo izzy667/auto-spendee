@@ -169,7 +169,7 @@ src/
     ├── classify.ts           # Rule type, matchRule, classifyTransaction, planChanges
     ├── features.ts           # shared note→key normalization + amount helpers
     ├── learn.ts              # learned model: learnModel, classifyWithModel, explainClassification, mergeModels
-    ├── review.ts             # ReviewItem model: approve/decline queue keying + change summaries
+    ├── review.ts             # per-suggestion model (category + each label separately) + queue helpers
     ├── overlay.ts            # in-page badges: suggested change + Approve/Decline/Debug actions
     ├── debug-panel.ts        # floating "why did it choose this?" explanation panel
     ├── storage.ts            # chrome.storage.local wrapper (catalog + rules + model)
@@ -223,17 +223,20 @@ It re-annotates as rows lazy-load (MutationObserver) and when the model changes
 extraction, learning, or editing (verified live). The logo is a
 `web_accessible_resources` icon loaded via `chrome.runtime.getURL`.
 
-- The badge only shows Approve/Decline when there is a real change to make
-  (confident suggestion that differs from the current category, or labels to
-  add); otherwise it shows a muted "✓ agrees" or "unknown", plus the Debug icon.
-- **Approve** queues the change into `store.approved` (green); **Decline** sends
-  it to `store.declined` (for retraining). Both toggle back to pending, so the
-  user can undo. State is keyed by `walletId + fingerprint` and restored on load.
-- The **popup** shows approved (this screen / total) and declined counts, and a
-  **Process approved** button that applies the approved changes for the wallet
-  via `applyChange` and dequeues them.
-- The **options → Retraining** tab lists declined items; the user corrects the
-  category/labels (→ moves to the approved queue) or rejects them (dropped).
+- The badge lives in the **note column** (below the note, beside label chips)
+  and shows one **pill per suggestion** — the category and each label
+  separately — each with its own ✓/✕, plus one transaction-level Debug (?). Rows
+  where the model agrees or has no confident suggestion show a muted
+  "matches"/"unknown".
+- Each **suggestion** is approved/declined **independently** and keyed by
+  `txKey ␟ kind ␟ value`; state is persisted (`store.approved` / `store.declined`)
+  and restored on load; clicking the active action toggles back to pending.
+- **Process approved** groups approved suggestions back **per transaction**
+  (`changeFromSuggestions`) into one change and applies it via `applyChange`,
+  then dequeues them. The popup shows approved (this screen / total) and declined
+  counts as **distinct transactions**.
+- The **options → Retraining** tab lists declined items grouped per transaction;
+  the user corrects the category/labels (→ approved queue) or rejects them.
 - Debug opens `debug-panel.ts` with the full reasoning (`explainClassification`):
   matched patterns with counts/amounts, per-category scores, label fractions.
 
