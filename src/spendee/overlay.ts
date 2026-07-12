@@ -173,7 +173,7 @@ function makeLabelUnit(value: string, state: State): HTMLElement {
 function emptyBadge(): HTMLElement {
   const badge = document.createElement('div');
   badge.setAttribute(MARK, 'badge');
-  badge.style.cssText = `display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;${BADGE_BOX}`;
+  badge.style.cssText = `display:flex;flex-wrap:wrap;align-items:center;gap:6px;${BADGE_BOX}`;
   return badge;
 }
 
@@ -188,7 +188,7 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
 
   const badge = document.createElement('div');
   badge.setAttribute(MARK, 'badge');
-  badge.style.cssText = `display:inline-flex;flex-direction:column;align-items:flex-start;gap:3px;${BADGE_BOX}`;
+  badge.style.cssText = `display:flex;flex-direction:column;align-items:flex-start;gap:3px;${BADGE_BOX}`;
 
   const head = document.createElement('div');
   head.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:5px;';
