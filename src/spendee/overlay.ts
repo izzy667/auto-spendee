@@ -63,9 +63,18 @@ function cellParent(row: HTMLElement, value: string): Element | null {
   return cell?.parentElement ?? null;
 }
 
-/** Category suggestion + Debug live under the category name. */
+/** Category suggestion + Debug live under the category name. Anchor on the whole
+ *  category column block (widest ancestor before the row) so the box fills it. */
 function categoryHost(row: HTMLElement, tx: Transaction): Element | null {
-  return cellParent(row, tx.categoryName);
+  const target = normalize(tx.categoryName);
+  if (!target) return null;
+  const cell = [...row.querySelectorAll('*')].find((el) => !el.closest(`[${MARK}]`) && directText(el) === target);
+  if (!cell) return null;
+  let block = cell as HTMLElement;
+  while (block.parentElement && block.parentElement !== row && block.parentElement.getBoundingClientRect().width < 700) {
+    block = block.parentElement;
+  }
+  return block;
 }
 
 /** Label suggestions live under the note, next to the existing label chips. */
