@@ -21,7 +21,7 @@ auto-spendee/
 ├── public/                 # static assets copied verbatim into dist/
 │   ├── manifest.json       # Manifest V3
 │   ├── popup.html          # popup UI markup
-│   └── icons/              # generated placeholder icons (16/48/128)
+│   └── icons/              # app icons shipped in the build (AutoSpendee logo, 16/32/48/128)
 ├── src/
 │   ├── background.ts       # MV3 service worker
 │   ├── content.ts          # message router (SCAN / APPLY) in the page
@@ -32,8 +32,7 @@ auto-spendee/
 │       ├── extract.ts      # read-only transaction-list extraction
 │       ├── edit.ts         # openEditor / setCategory / setLabels / save / applyChange
 │       └── messages.ts     # popup ↔ content message protocol
-├── scripts/
-│   └── gen-icons.mjs       # regenerates the placeholder icons
+├── logo/                   # source logo assets (AutoSpendee icon, 16–1536 px)
 ├── docs/
 │   └── ARCHITECTURE.md     # design, findings, selector strategy, message protocol
 ├── build.mjs               # esbuild bundler + static asset copy
@@ -53,7 +52,6 @@ Other scripts:
 | ------------------ | -------------------------------------------------- |
 | `pnpm watch`       | Rebuild on source changes (inline sourcemaps)      |
 | `pnpm typecheck`   | Type-check with `tsc --noEmit`                     |
-| `pnpm icons`       | Regenerate the placeholder PNG icons               |
 | `pnpm clean`       | Remove `dist/`                                     |
 
 ## Load it in Chrome
