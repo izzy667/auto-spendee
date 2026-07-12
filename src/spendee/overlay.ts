@@ -120,21 +120,17 @@ function logoImg(): HTMLElement {
 /** Light box wrapping the overlay so it stands apart from the row. */
 const BADGE_BOX = 'margin-top:8px;background:rgba(107,114,128,0.08);padding:4px 8px;border-radius:8px;';
 
-function truncate(value: string, max: number): string {
-  return value.length > max ? `${value.slice(0, max)}…` : value;
-}
-
 /** State-coloured chip holding just the suggestion text (no buttons inside).
- *  Categories show the name (no leading arrow), truncated to 10 chars with the
- *  full value on hover; labels keep the "+ " prefix. */
+ *  Categories show the full name (no leading arrow, kept on one line — the font
+ *  is auto-shrunk to fit the column); labels keep the "+ " prefix. */
 function pillText(kind: SuggestionKind, value: string, state: State): HTMLElement {
   const pill = document.createElement('span');
   pill.setAttribute(MARK, 'pill');
   const border = state === 'approved' ? '#24c6a0' : state === 'declined' ? '#ef4444' : 'rgba(107,114,128,0.45)';
   const bg = state === 'approved' ? 'rgba(36,198,160,0.14)' : state === 'declined' ? 'rgba(239,68,68,0.10)' : '#fff';
   const col = state === 'approved' ? '#0f9b7d' : state === 'declined' ? '#b91c1c' : '#374151';
-  pill.style.cssText = `display:inline-flex;align-items:center;padding:2px 9px;border-radius:13px;border:1px solid ${border};background:${bg};font-size:11px;font-weight:600;color:${col};${state === 'declined' ? 'text-decoration:line-through;' : ''}`;
-  pill.textContent = kind === 'category' ? truncate(value, 10) : `+ ${value}`;
+  pill.style.cssText = `display:inline-flex;align-items:center;padding:2px 9px;border-radius:13px;border:1px solid ${border};background:${bg};font-size:11px;font-weight:600;color:${col};white-space:nowrap;${state === 'declined' ? 'text-decoration:line-through;' : ''}`;
+  pill.textContent = kind === 'category' ? value : `+ ${value}`;
   pill.title = value;
   return pill;
 }
@@ -197,10 +193,10 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
 
   const badge = document.createElement('div');
   badge.setAttribute(MARK, 'badge');
-  badge.style.cssText = `display:flex;flex-direction:column;align-items:flex-start;gap:3px;${BADGE_BOX}`;
+  badge.style.cssText = `display:flex;flex-direction:column;align-items:stretch;gap:3px;${BADGE_BOX}`;
 
   const head = document.createElement('div');
-  head.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:5px;';
+  head.style.cssText = 'display:flex;flex-wrap:nowrap;align-items:center;gap:5px;overflow:hidden;min-width:0;';
   head.append(logoImg());
 
   const value = change?.transfer ? change.transfer.toWallet : change?.category;
@@ -244,9 +240,30 @@ function makeLabelsBadge(tx: Transaction): HTMLElement | null {
   return badge;
 }
 
+/** Shrink the category pill's font (down to a floor) so the full name fits on
+ *  one line in its column instead of being truncated or wrapping. Must run after
+ *  the badge is in the DOM so widths are measurable. */
+function fitCategoryPill(badge: HTMLElement): void {
+  const pill = badge.querySelector<HTMLElement>(`[${MARK}="pill"]`);
+  const head = pill?.parentElement;
+  if (!pill || !head) return;
+  let font = 11;
+  let guard = 0;
+  while (head.scrollWidth > head.clientWidth && font > 7 && guard < 40) {
+    font -= 0.5;
+    pill.style.fontSize = `${font}px`;
+    guard += 1;
+  }
+}
+
 function renderRow(row: HTMLElement, tx: Transaction): void {
   row.querySelectorAll(`[${MARK}="badge"]`).forEach((b) => b.remove());
-  categoryHost(row, tx)?.appendChild(makeCategoryBadge(tx));
+  const categoryBadge = makeCategoryBadge(tx);
+  const catHost = categoryHost(row, tx);
+  if (catHost) {
+    catHost.appendChild(categoryBadge);
+    fitCategoryPill(categoryBadge);
+  }
   const labelsBadge = makeLabelsBadge(tx);
   if (labelsBadge) labelsHost(row, tx)?.appendChild(labelsBadge);
 }
