@@ -9,7 +9,7 @@
 import { mergeCatalog, scanWallets } from './spendee/catalog';
 import { planChanges } from './spendee/classify';
 import { applyChange } from './spendee/edit';
-import { extractTransactions } from './spendee/extract';
+import { extractTransactions, loadAllRows } from './spendee/extract';
 import { learnModel, predictWithModel } from './spendee/learn';
 import {
   currentWalletId,
@@ -41,12 +41,16 @@ chrome.runtime.onMessage.addListener(
             sendResponse({ type: 'ERROR', ok: false, message: 'Not on a wallet transactions page.' });
             return false;
           }
-          sendResponse({ type: 'SCAN_RESULT', ok: true, transactions: extractTransactions() });
-          return false;
+          (async () => {
+            await loadAllRows();
+            sendResponse({ type: 'SCAN_RESULT', ok: true, transactions: extractTransactions() });
+          })();
+          return true;
         }
 
         case 'REFRESH_CATALOG': {
           (async () => {
+            if (isTransactionsPage()) await loadAllRows();
             const transactions = isTransactionsPage() ? extractTransactions() : [];
             const wallets = scanWallets();
             const store = await getStore();
@@ -67,6 +71,7 @@ chrome.runtime.onMessage.addListener(
             return false;
           }
           (async () => {
+            await loadAllRows();
             const changes = planChanges(extractTransactions(), await getRules());
             sendResponse({ type: 'PLAN_RESULT', ok: true, changes });
           })();
@@ -80,6 +85,7 @@ chrome.runtime.onMessage.addListener(
             return false;
           }
           (async () => {
+            await loadAllRows();
             const { model, stats } = learnModel(extractTransactions(), walletId, await getModel(), Date.now());
             await saveModel(model);
             sendResponse({ type: 'LEARN_RESULT', ok: true, stats });
@@ -94,6 +100,7 @@ chrome.runtime.onMessage.addListener(
             return false;
           }
           (async () => {
+            await loadAllRows();
             const predictions = predictWithModel(extractTransactions(), await getModel(), walletId);
             sendResponse({ type: 'CLASSIFY_RESULT', ok: true, predictions });
           })();

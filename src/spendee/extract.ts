@@ -7,7 +7,7 @@
 // horizontal position; transfers are detected by their "Transfer" category and
 // their "To <wallet>" destination.
 
-import { AMOUNT_RE, DATE_HEADER_RE, baseLabelText, directText, isVisible, normalize } from './dom';
+import { AMOUNT_RE, DATE_HEADER_RE, baseLabelText, delay, directText, isVisible, normalize } from './dom';
 import { TRANSFER_CATEGORY_ID, type Transaction, type TxFingerprint } from './types';
 
 /** A transaction paired with the DOM row element it was read from. */
@@ -80,6 +80,35 @@ function collectRowElements(): HTMLElement[] {
   });
   // Keep only rows that actually contain an amount cell (guards against stray matches).
   return matched.filter((el) => cellsOf(el).some((c) => AMOUNT_RE.test(c.text)));
+}
+
+/**
+ * Spendee lazily loads the transaction list on scroll (no pagination controls),
+ * so only the first ~8 rows render initially. Scroll to the bottom repeatedly
+ * until the row count stops growing, so a full extraction sees every row. Rows
+ * are not virtualized — once loaded they stay in the DOM — so any subsequent
+ * extraction (at any scroll position) captures them all. Restores scroll to top.
+ */
+export async function loadAllRows(
+  options: { maxIterations?: number; settleRounds?: number; interval?: number } = {},
+): Promise<number> {
+  const { maxIterations = 80, settleRounds = 3, interval = 250 } = options;
+  let lastCount = -1;
+  let stable = 0;
+  for (let i = 0; i < maxIterations && stable < settleRounds; i++) {
+    const els = collectRowElements();
+    if (els.length === lastCount) stable += 1;
+    else {
+      stable = 0;
+      lastCount = els.length;
+    }
+    els[els.length - 1]?.scrollIntoView({ block: 'end' });
+    window.scrollBy(0, 1500);
+    await delay(interval);
+  }
+  window.scrollTo(0, 0);
+  await delay(150);
+  return lastCount;
 }
 
 /** "Cell" elements (those holding their own text) sorted left→right. */

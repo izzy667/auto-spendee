@@ -48,6 +48,11 @@ transaction id in the DOM. So the engine never selects by class name. Instead:
 - A transaction is identified by a **content fingerprint**: `date + note +
   amount`, disambiguated by `indexInGroup` (its position within the date group)
   for otherwise-identical rows.
+- The list **lazy-loads on scroll** (only ~8 rows render initially; no pagination
+  controls). Rows are not virtualized, so before any extraction the content
+  script calls `loadAllRows()` — scroll to the bottom until the count stabilizes —
+  and then reads every row. Without this, SCAN/LEARN/CLASSIFY would only see the
+  first page.
 
 ## Editor interaction details (validated live)
 
@@ -158,7 +163,7 @@ src/
 └── spendee/
     ├── types.ts              # Transaction, TxFingerprint, TxChange
     ├── dom.ts                # text/amount helpers, realClick, waitFor, emoji strip
-    ├── extract.ts            # read-only list extraction + row location by fingerprint
+    ├── extract.ts            # read-only list extraction, row location, loadAllRows (lazy-load)
     ├── edit.ts               # openEditor / setCategory / setLabels / save / applyChange
     ├── catalog.ts            # Catalog types, mergeCatalog (learning), scanWallets
     ├── classify.ts           # Rule type, matchRule, classifyTransaction, planChanges
