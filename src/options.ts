@@ -2,7 +2,8 @@
 // (categories, labels, wallets) and manage automation rules.
 
 import type { Rule } from './spendee/classify';
-import { getStore, saveRules } from './spendee/storage';
+import { mergeModels, type ClassifierModel } from './spendee/learn';
+import { getModel, getStore, saveModel, saveRules } from './spendee/storage';
 import { sendToSpendee } from './ui/spendee-tab';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null;
@@ -95,6 +96,72 @@ function renderRules(rules: Rule[]): void {
     .join('')}</tbody></table>`;
 }
 
+// ── Model (learned classifier) ──
+function renderModel(model: ClassifierModel): void {
+  const el = $('model-stats');
+  if (!el) return;
+  const perWallet = new Map<string, { cat: number; lab: number }>();
+  for (const p of model.categoryPatterns) {
+    const w = perWallet.get(p.walletId) ?? { cat: 0, lab: 0 };
+    w.cat += 1;
+    perWallet.set(p.walletId, w);
+  }
+  for (const p of model.labelPatterns) {
+    const w = perWallet.get(p.walletId) ?? { cat: 0, lab: 0 };
+    w.lab += 1;
+    perWallet.set(p.walletId, w);
+  }
+  if (perWallet.size === 0) {
+    el.innerHTML = '<p class="empty">Model is empty. Learn from a Spendee screen to build it.</p>';
+    return;
+  }
+  const wallets = [...perWallet.entries()]
+    .map(([id, w]) => `<tr><td class="muted">${escapeHtml(id)}</td><td>${w.cat}</td><td>${w.lab}</td></tr>`)
+    .join('');
+  el.innerHTML = `<p class="muted">Learned ${model.learnedAt ? new Date(model.learnedAt).toLocaleString() : 'never'} · ${model.categoryPatterns.length} category + ${model.labelPatterns.length} label patterns.</p>
+    <table><thead><tr><th>Wallet</th><th>Category patterns</th><th>Label patterns</th></tr></thead><tbody>${wallets}</tbody></table>`;
+}
+
+function download(filename: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function confidencePct(c: number): string {
+  return `${Math.round(c * 100)}%`;
+}
+
+function renderPredictions(predictions: Awaited<ReturnType<typeof classifyScreen>>): void {
+  const el = $('model-predictions');
+  if (!el || !predictions) return;
+  const proposed = predictions.filter((p) => p.change && !p.outcome.uncertain);
+  const uncertain = predictions.filter((p) => p.outcome.uncertain);
+  const row = (p: (typeof predictions)[number]) => {
+    const target = p.change?.transfer ? `Transfer → ${p.change.transfer.toWallet}` : p.outcome.category ?? '—';
+    const labels = p.outcome.labels.length ? ` +[${p.outcome.labels.join(', ')}]` : '';
+    return `<tr><td class="note" title="${escapeHtml(p.transaction.note)}">${escapeHtml(p.transaction.note)}</td>
+      <td>${escapeHtml(p.transaction.categoryName)}</td>
+      <td>${escapeHtml(target + labels)}</td>
+      <td>${confidencePct(p.outcome.confidence)}</td></tr>`;
+  };
+  el.innerHTML = `
+    <h2>Proposed <span class="count">${proposed.length}</span></h2>
+    ${proposed.length ? `<table><thead><tr><th>Note</th><th>Current</th><th>Proposed</th><th>Conf.</th></tr></thead><tbody>${proposed.map(row).join('')}</tbody></table>` : '<p class="empty">Nothing confidently proposed.</p>'}
+    <h2>Uncertain — needs your review <span class="count">${uncertain.length}</span></h2>
+    ${uncertain.length ? `<table><thead><tr><th>Note</th><th>Current</th><th>Top candidates</th><th>Conf.</th></tr></thead><tbody>${uncertain.map((p) => `<tr><td class="note" title="${escapeHtml(p.transaction.note)}">${escapeHtml(p.transaction.note)}</td><td>${escapeHtml(p.transaction.categoryName)}</td><td>${escapeHtml(p.outcome.alternatives.map((a) => a.target).join(' / '))}</td><td>${confidencePct(p.outcome.confidence)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">No uncertain transactions.</p>'}`;
+}
+
+async function classifyScreen() {
+  const response = await sendToSpendee({ type: 'CLASSIFY' });
+  if (response.type === 'CLASSIFY_RESULT') return response.predictions;
+  if (response.type === 'ERROR') setStatus(`Error: ${response.message}`);
+  return null;
+}
+
 // ── State ──
 let rules: Rule[] = [];
 
@@ -103,6 +170,7 @@ async function load(): Promise<void> {
   rules = store.rules;
   renderCatalog(store.catalog);
   renderRules(rules);
+  renderModel(store.model);
 }
 
 async function refreshFromSpendee(): Promise<void> {
@@ -176,8 +244,41 @@ function initRuleActions(): void {
   });
 }
 
+function initModelActions(): void {
+  $('model-export')?.addEventListener('click', async () => {
+    const model = await getModel();
+    download('auto-spendee-model.json', JSON.stringify(model, null, 2));
+  });
+  $('model-import-btn')?.addEventListener('click', () => ($('model-import') as HTMLInputElement | null)?.click());
+  $('model-import')?.addEventListener('change', async (e) => {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try {
+      const imported = JSON.parse(await file.text()) as ClassifierModel;
+      if (imported.version !== 1 || !Array.isArray(imported.categoryPatterns)) {
+        throw new Error('Not a valid Auto Spendee model file.');
+      }
+      const merged = mergeModels(await getModel(), imported);
+      await saveModel(merged);
+      renderModel(merged);
+      setStatus('Model imported and merged.');
+    } catch (error) {
+      setStatus(`Import failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+  $('model-classify')?.addEventListener('click', async () => {
+    setStatus('Classifying current Spendee screen…');
+    const predictions = await classifyScreen();
+    if (predictions) {
+      renderPredictions(predictions);
+      setStatus(`Classified ${predictions.length} transaction(s).`);
+    }
+  });
+}
+
 initTabs();
 initRuleForm();
 initRuleActions();
+initModelActions();
 $('refresh')?.addEventListener('click', refreshFromSpendee);
 void load();

@@ -10,8 +10,15 @@ import { mergeCatalog, scanWallets } from './spendee/catalog';
 import { planChanges } from './spendee/classify';
 import { applyChange } from './spendee/edit';
 import { extractTransactions } from './spendee/extract';
-import { isTransactionsPage, type ApplyOutcome, type ContentResponse, type PopupRequest } from './spendee/messages';
-import { getRules, getStore, saveCatalog } from './spendee/storage';
+import { learnModel, predictWithModel } from './spendee/learn';
+import {
+  currentWalletId,
+  isTransactionsPage,
+  type ApplyOutcome,
+  type ContentResponse,
+  type PopupRequest,
+} from './spendee/messages';
+import { getModel, getRules, getStore, saveCatalog, saveModel } from './spendee/storage';
 
 console.log('[Auto Spendee] Content script loaded on', location.href);
 
@@ -21,7 +28,12 @@ chrome.runtime.onMessage.addListener(
     try {
       switch (message?.type) {
         case 'PING':
-          sendResponse({ type: 'PONG', onTransactionsPage: isTransactionsPage(), url: location.href });
+          sendResponse({
+            type: 'PONG',
+            onTransactionsPage: isTransactionsPage(),
+            url: location.href,
+            walletId: currentWalletId(),
+          });
           return false;
 
         case 'SCAN': {
@@ -57,6 +69,33 @@ chrome.runtime.onMessage.addListener(
           (async () => {
             const changes = planChanges(extractTransactions(), await getRules());
             sendResponse({ type: 'PLAN_RESULT', ok: true, changes });
+          })();
+          return true;
+        }
+
+        case 'LEARN': {
+          const walletId = currentWalletId();
+          if (!isTransactionsPage() || !walletId) {
+            sendResponse({ type: 'ERROR', ok: false, message: 'Open a wallet transactions page first.' });
+            return false;
+          }
+          (async () => {
+            const { model, stats } = learnModel(extractTransactions(), walletId, await getModel(), Date.now());
+            await saveModel(model);
+            sendResponse({ type: 'LEARN_RESULT', ok: true, stats });
+          })();
+          return true;
+        }
+
+        case 'CLASSIFY': {
+          const walletId = currentWalletId();
+          if (!isTransactionsPage() || !walletId) {
+            sendResponse({ type: 'ERROR', ok: false, message: 'Open a wallet transactions page first.' });
+            return false;
+          }
+          (async () => {
+            const predictions = predictWithModel(extractTransactions(), await getModel(), walletId);
+            sendResponse({ type: 'CLASSIFY_RESULT', ok: true, predictions });
           })();
           return true;
         }

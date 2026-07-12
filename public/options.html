@@ -91,6 +91,7 @@
       <button data-tab="labels">Labels</button>
       <button data-tab="wallets">Wallets</button>
       <button data-tab="rules">Rules</button>
+      <button data-tab="model">Model</button>
     </nav>
 
     <section id="tab-categories" class="active">
@@ -123,6 +124,19 @@
         <label class="row-check"><input type="checkbox" name="onlyUncategorized" /> Only uncategorized</label>
         <div class="actions"><button type="submit">Add rule</button></div>
       </form>
+    </section>
+
+    <section id="tab-model">
+      <h2>Learned classifier</h2>
+      <p class="muted">Learn from a screen of already-classified transactions via the popup's “Learn this screen” on a Spendee tab (one wallet at a time). The model is portable — export/import it between browsers.</p>
+      <div id="model-stats"></div>
+      <div class="actions" style="display:flex; gap:8px; margin:12px 0;">
+        <button id="model-export" class="secondary">Export model (JSON)</button>
+        <button id="model-import-btn" class="secondary">Import model…</button>
+        <input id="model-import" type="file" accept="application/json" hidden />
+        <button id="model-classify">Classify current Spendee screen</button>
+      </div>
+      <div id="model-predictions"></div>
     </section>
 
     <script src="options.js"></script>

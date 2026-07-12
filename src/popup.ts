@@ -2,7 +2,7 @@
 // refresh, and a link to the full settings page. No account data is written.
 
 import type { ContentResponse, PopupRequest } from './spendee/messages';
-import { getCatalog } from './spendee/storage';
+import { getCatalog, getModel } from './spendee/storage';
 import type { Transaction } from './spendee/types';
 
 const $ = (id: string) => document.getElementById(id);
@@ -33,6 +33,8 @@ async function renderCatalogCounts(): Promise<void> {
   $('c-categories')!.textContent = String(catalog.categories.length);
   $('c-labels')!.textContent = String(catalog.labels.length);
   $('c-wallets')!.textContent = String(catalog.wallets.length);
+  const model = await getModel();
+  $('c-patterns')!.textContent = String(model.categoryPatterns.length + model.labelPatterns.length);
 }
 
 function renderTransactions(transactions: Transaction[]): void {
@@ -105,6 +107,24 @@ refreshButton?.addEventListener('click', async () => {
       const a = response.added;
       const total = a.categories.length + a.labels.length + a.wallets.length;
       setStatus(total ? `Learned ${total} new item(s)` : 'Catalog up to date');
+    } else if (response.type === 'ERROR') {
+      setStatus(`Error: ${response.message}`);
+    }
+  } catch (error) {
+    setStatus(`Error: ${error instanceof Error ? error.message : String(error)}`);
+  }
+});
+
+$('learn')?.addEventListener('click', async () => {
+  const tabId = await activeTabId();
+  if (tabId == null) return;
+  setStatus('Learning this screen…');
+  try {
+    const response = await send(tabId, { type: 'LEARN' });
+    if (response.type === 'LEARN_RESULT') {
+      await renderCatalogCounts();
+      const s = response.stats;
+      setStatus(`Learned ${s.transactions} tx → ${s.categoryPatterns} category + ${s.labelPatterns} label patterns`);
     } else if (response.type === 'ERROR') {
       setStatus(`Error: ${response.message}`);
     }

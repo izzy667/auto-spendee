@@ -4,16 +4,18 @@
 
 import { emptyCatalog, type Catalog } from './catalog';
 import type { Rule } from './classify';
+import { emptyModel, type ClassifierModel } from './learn';
 
 const STORE_KEY = 'autoSpendee';
 
 export interface Store {
   catalog: Catalog;
   rules: Rule[];
+  model: ClassifierModel;
 }
 
 function defaults(): Store {
-  return { catalog: emptyCatalog(), rules: [] };
+  return { catalog: emptyCatalog(), rules: [], model: emptyModel() };
 }
 
 export async function getStore(): Promise<Store> {
@@ -22,6 +24,7 @@ export async function getStore(): Promise<Store> {
   return {
     catalog: raw.catalog ?? emptyCatalog(),
     rules: raw.rules ?? [],
+    model: raw.model ?? emptyModel(),
   };
 }
 
@@ -45,6 +48,15 @@ export async function getRules(): Promise<Rule[]> {
 export async function saveRules(rules: Rule[]): Promise<void> {
   const store = await getStore();
   await setStore({ ...store, rules });
+}
+
+export async function getModel(): Promise<ClassifierModel> {
+  return (await getStore()).model;
+}
+
+export async function saveModel(model: ClassifierModel): Promise<void> {
+  const store = await getStore();
+  await setStore({ ...store, model });
 }
 
 export { defaults as defaultStore };

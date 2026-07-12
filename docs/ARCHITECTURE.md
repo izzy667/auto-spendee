@@ -105,12 +105,45 @@ The catalog is persisted in `chrome.storage.local`.
 
 ## Classifier (automation rules)
 
-`classify.ts` is the decision layer: a list of user **rules** ("schemas") that
-map a transaction (by note substring/regex, optionally only-if-uncategorized) to
-a target category and/or labels. `planChanges(transactions, rules)` produces a
-dry-run list of proposed `TxChange`s (dropping parts already satisfied); those
-feed `APPLY`. It is a plain, auditable rule engine now; an AI classifier can
-later implement the same `planChanges` contract.
+`classify.ts` is the hand-written decision layer: a list of user **rules**
+("schemas") that map a transaction (by note substring/regex, optionally
+only-if-uncategorized) to a target category, labels, or a transfer.
+`planChanges(transactions, rules)` produces a dry-run list of proposed
+`TxChange`s (dropping parts already satisfied); those feed `APPLY`.
+
+## Learned classifier (data-only)
+
+`learn.ts` + `features.ts` are the **learned**, statistical classifier — built
+by example, run deterministically (no AI at runtime). AI was used only to design
+the features against real data.
+
+**Learning.** "Learn this screen" on a wallet's already-classified list turns
+each transaction into weighted **patterns**. Feature keys (identical in learn
+and classify, from `features.ts`):
+- `keyExact` — all letter-only tokens of the note (strips IBANs/refs/dates/
+  amounts). Precise, primary key.
+- `keyMerchant` — sorted unique tokens ≥3 chars. Broader, fallback key.
+
+A `Pattern` is `{ walletId, keyExact, keyMerchant, target, count, amounts[] }`;
+`target` is a category, a `"Transfer → <wallet>"` composite, or a label. Learning
+**replaces** a wallet's slice (idempotent re-learn). The model is a flat pattern
+list → portable JSON, **exported/imported** from the options page.
+
+**Classifying** a transaction (deterministic scoring):
+1. Pick the first non-empty **stage**: wallet+exact → wallet+merchant →
+   global+exact → global+merchant (wallet-first, then cross-wallet fallback —
+   "global" is just the same per-wallet patterns, unfiltered by wallet).
+2. Score each candidate category by `Σ count + AMOUNT_WEIGHT × closeness`, where
+   frequency dominates and amount closeness (graded, tolerant of "similar"
+   amounts) is a smaller booster. Confidence = winner share of total score.
+3. Propose the winner if confidence ≥ threshold; otherwise mark **uncertain**
+   (surfaced for review). Novel notes (no precedent) propose nothing.
+4. Labels: same matched scope; propose labels present on ≥ 50% of matched txns.
+
+**Chosen empirically** (leave-one-out on 79 real Alior LBS transactions): the
+exact→merchant hybrid with amount gave the best precision/coverage trade-off
+(~85% accuracy on covered, ~81% on auto-proposed at the 0.6 gate); amount always
+helped. Uncovered items are genuinely one-off transactions, correctly skipped.
 
 ## Modules
 
@@ -129,7 +162,9 @@ src/
     ├── edit.ts               # openEditor / setCategory / setLabels / save / applyChange
     ├── catalog.ts            # Catalog types, mergeCatalog (learning), scanWallets
     ├── classify.ts           # Rule type, matchRule, classifyTransaction, planChanges
-    ├── storage.ts            # chrome.storage.local wrapper (catalog + rules)
+    ├── features.ts           # shared note→key normalization + amount helpers
+    ├── learn.ts              # learned model: learnModel, classifyWithModel, predictWithModel, mergeModels
+    ├── storage.ts            # chrome.storage.local wrapper (catalog + rules + model)
     └── messages.ts           # popup/options ↔ content message protocol
 ```
 
@@ -137,11 +172,13 @@ src/
 
 | Request | Response | Effect |
 | --- | --- | --- |
-| `PING` | `PONG { onTransactionsPage, url }` | Detect readiness |
+| `PING` | `PONG { onTransactionsPage, url, walletId }` | Detect readiness |
 | `SCAN` | `SCAN_RESULT { transactions }` | **Read-only** list extraction |
 | `REFRESH_CATALOG` | `CATALOG_RESULT { catalog, added }` | Learn categories/labels/wallets into storage |
-| `PLAN` | `PLAN_RESULT { changes }` | Dry-run: apply stored rules to the visible list |
-| `APPLY { changes }` | `APPLY_RESULT { outcomes }` | Drive the editor to write category/labels |
+| `PLAN` | `PLAN_RESULT { changes }` | Dry-run: apply stored **rules** to the visible list |
+| `LEARN` | `LEARN_RESULT { stats }` | Learn the visible list into the model for this wallet |
+| `CLASSIFY` | `CLASSIFY_RESULT { predictions }` | Run the **learned model** over the visible list |
+| `APPLY { changes }` | `APPLY_RESULT { outcomes }` | Drive the editor to write category/labels/transfer |
 
 ## Safety model
 
