@@ -78,8 +78,16 @@ function collectRowElements(): HTMLElement[] {
     const rect = el.getBoundingClientRect();
     return rect.width > 700 && isVisible(el);
   });
-  // Keep only rows that actually contain an amount cell (guards against stray matches).
-  return matched.filter((el) => cellsOf(el).some((c) => AMOUNT_RE.test(c.text)));
+  // Keep only genuine transaction rows: they contain an amount and are either a
+  // categorized row (has a category icon) or a transfer (first cell "Transfer").
+  // This rejects date-group headers and summary tiles that may share the class
+  // signature.
+  return matched.filter((el) => {
+    const cells = cellsOf(el);
+    if (!cells.some((c) => AMOUNT_RE.test(c.text))) return false;
+    if (el.querySelector('img[src*="/categories/"]')) return true;
+    return cells.find((c) => !AMOUNT_RE.test(c.text))?.text === 'Transfer';
+  });
 }
 
 /**
