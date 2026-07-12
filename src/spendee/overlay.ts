@@ -95,51 +95,62 @@ function logoImg(): HTMLElement {
   return icon;
 }
 
-function makePill(kind: SuggestionKind, value: string, transfer: boolean, state: State): HTMLElement {
+/** State-coloured chip holding just the suggestion text (no buttons inside). */
+function pillText(kind: SuggestionKind, value: string, state: State): HTMLElement {
   const pill = document.createElement('span');
   pill.setAttribute(MARK, 'pill');
-  pill.dataset.asKind = kind;
-  pill.dataset.asValue = value;
-  pill.dataset.asTransfer = transfer ? '1' : '';
   const border = state === 'approved' ? '#24c6a0' : state === 'declined' ? '#ef4444' : 'rgba(107,114,128,0.45)';
   const bg = state === 'approved' ? 'rgba(36,198,160,0.14)' : state === 'declined' ? 'rgba(239,68,68,0.10)' : '#fff';
   const col = state === 'approved' ? '#0f9b7d' : state === 'declined' ? '#b91c1c' : '#374151';
-  pill.style.cssText = `display:inline-flex;align-items:center;gap:3px;padding:2px 3px 2px 9px;border-radius:13px;border:1px solid ${border};background:${bg};font-size:11px;font-weight:600;`;
+  pill.style.cssText = `display:inline-flex;align-items:center;padding:2px 9px;border-radius:13px;border:1px solid ${border};background:${bg};font-size:11px;font-weight:600;color:${col};${state === 'declined' ? 'text-decoration:line-through;' : ''}`;
+  pill.textContent = summarizeSuggestion({ kind, value });
+  return pill;
+}
 
-  const text = document.createElement('span');
-  text.textContent = summarizeSuggestion({ kind, value });
-  text.style.cssText = `color:${col};margin-right:2px;${state === 'declined' ? 'text-decoration:line-through;' : ''}`;
-  pill.append(text);
-
-  // Approve is hidden once declined; Decline is hidden once approved.
+/** Action buttons for one suggestion — outside the pill. Approve hidden once
+ *  declined; Decline hidden once approved; Dismiss always shown. */
+function buttonGroup(state: State): HTMLElement {
+  const group = document.createElement('span');
+  group.setAttribute(MARK, 'actions');
+  group.style.cssText = 'display:inline-flex;align-items:center;gap:4px;';
   if (state !== 'declined') {
-    pill.append(
+    group.append(
       miniButton(
-        'approve',
-        '✓',
+        'approve', '✓',
         state === 'approved' ? 'Approved (click to undo)' : 'Approve',
         state === 'approved' ? 'background:#24c6a0;color:#fff;' : 'background:transparent;color:#0f9b7d;border:1px solid #24c6a0;',
       ),
     );
   }
   if (state !== 'approved') {
-    pill.append(
+    group.append(
       miniButton(
-        'decline',
-        '✕',
+        'decline', '✕',
         state === 'declined' ? 'Declined — sent to retraining (click to undo)' : 'Decline — send to retraining',
         state === 'declined' ? 'background:#ef4444;color:#fff;' : 'background:transparent;color:#b91c1c;border:1px solid #ef4444;',
       ),
     );
   }
-  pill.append(miniButton('dismiss', '🗑', 'Dismiss — ignore this suggestion (no retraining)', 'background:transparent;color:#9ca3af;border:1px solid rgba(107,114,128,0.4);font-size:9px;'));
-  return pill;
+  group.append(miniButton('dismiss', '🗑', 'Dismiss — ignore this suggestion (no retraining)', 'background:transparent;color:#9ca3af;border:1px solid rgba(107,114,128,0.4);font-size:9px;'));
+  return group;
+}
+
+/** One label suggestion: pill + its buttons on the same line (buttons outside the pill). */
+function makeLabelUnit(value: string, state: State): HTMLElement {
+  const unit = document.createElement('span');
+  unit.setAttribute(MARK, 'unit');
+  unit.dataset.asKind = 'label';
+  unit.dataset.asValue = value;
+  unit.dataset.asTransfer = '';
+  unit.style.cssText = 'display:inline-flex;align-items:center;gap:4px;';
+  unit.append(pillText('label', value, state), buttonGroup(state));
+  return unit;
 }
 
 function emptyBadge(): HTMLElement {
   const badge = document.createElement('div');
   badge.setAttribute(MARK, 'badge');
-  badge.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:5px;';
+  badge.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:5px;';
   return badge;
 }
 
@@ -150,33 +161,44 @@ function debugButton(): HTMLElement {
   return debug;
 }
 
-/** Category column: the category/transfer suggestion pill (or muted state) + Debug. */
+/** Category column: category/transfer pill on the first line, its buttons on a new line. */
 function makeCategoryBadge(tx: Transaction): HTMLElement {
   const outcome = classifyWithModel(tx, model, currentWallet ?? '');
   const change = outcomeToChange(tx, outcome);
-  const badge = emptyBadge();
-  badge.append(logoImg());
+
+  const badge = document.createElement('div');
+  badge.setAttribute(MARK, 'badge');
+  badge.style.cssText = 'display:flex;flex-direction:column;align-items:flex-start;gap:3px;margin-top:5px;';
+
+  const head = document.createElement('div');
+  head.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:5px;';
+  head.append(logoImg());
 
   const value = change?.transfer ? change.transfer.toWallet : change?.category;
   const categoryKey = value ? suggestionKey(txKeyFor(tx), 'category', value) : '';
-  if (value && !dismissedKeys.has(categoryKey)) {
-    const transfer = !!change?.transfer;
-    badge.append(makePill('category', value, transfer, stateOfKey(categoryKey)));
-  } else if (value && dismissedKeys.has(categoryKey)) {
-    // Dismissed — show nothing but the debug affordance.
-  } else {
-    const text = document.createElement('span');
-    text.textContent = outcome.category !== undefined ? 'matches' : 'unknown';
-    text.style.cssText = 'color:#6b7280;font-size:11px;font-weight:600;';
-    text.title = outcome.category !== undefined ? 'Classifier agrees with the current category' : 'No confident suggestion';
-    badge.append(text);
-  }
 
-  badge.append(debugButton());
+  if (value && !dismissedKeys.has(categoryKey)) {
+    const state = stateOfKey(categoryKey);
+    badge.dataset.asKind = 'category';
+    badge.dataset.asValue = value;
+    badge.dataset.asTransfer = change?.transfer ? '1' : '';
+    head.append(pillText('category', value, state), debugButton());
+    badge.append(head, buttonGroup(state)); // buttons on their own line
+  } else {
+    if (!value) {
+      const text = document.createElement('span');
+      text.textContent = outcome.category !== undefined ? 'matches' : 'unknown';
+      text.style.cssText = 'color:#6b7280;font-size:11px;font-weight:600;';
+      text.title = outcome.category !== undefined ? 'Classifier agrees with the current category' : 'No confident suggestion';
+      head.append(text);
+    }
+    head.append(debugButton());
+    badge.append(head);
+  }
   return badge;
 }
 
-/** Note column: one pill per suggested label (or null if none). */
+/** Note column: one pill (+ its buttons) per suggested label. */
 function makeLabelsBadge(tx: Transaction): HTMLElement | null {
   const outcome = classifyWithModel(tx, model, currentWallet ?? '');
   const change = outcomeToChange(tx, outcome);
@@ -186,7 +208,7 @@ function makeLabelsBadge(tx: Transaction): HTMLElement | null {
   const badge = emptyBadge();
   badge.append(logoImg());
   for (const label of labels) {
-    badge.append(makePill('label', label, false, stateOfKey(suggestionKey(txKey, 'label', label))));
+    badge.append(makeLabelUnit(label, stateOfKey(suggestionKey(txKey, 'label', label))));
   }
   return badge;
 }
@@ -263,12 +285,12 @@ async function applyAction(tx: Transaction, kind: SuggestionKind, value: string,
 }
 
 async function onPillAction(button: Element, action: Action): Promise<void> {
-  const pill = button.closest(`[${MARK}="pill"]`) as HTMLElement | null;
+  const holder = button.closest('[data-as-kind]') as HTMLElement | null;
   const found = findRow(button);
-  if (!pill || !found) return;
-  const kind = (pill.dataset.asKind as SuggestionKind) ?? 'category';
-  const value = pill.dataset.asValue ?? '';
-  const transfer = pill.dataset.asTransfer === '1';
+  if (!holder || !found) return;
+  const kind = (holder.dataset.asKind as SuggestionKind) ?? 'category';
+  const value = holder.dataset.asValue ?? '';
+  const transfer = holder.dataset.asTransfer === '1';
   await applyAction(found.transaction, kind, value, transfer, action);
   observer?.disconnect();
   renderRow(found.element, found.transaction);
