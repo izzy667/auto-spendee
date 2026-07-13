@@ -2,7 +2,7 @@
 // (categories, labels, wallets) and manage automation rules.
 
 import type { Rule } from './spendee/classify';
-import { mergeModels, type ClassifierModel } from './spendee/learn';
+import { mergeModels, reinforceModel, type ClassifierModel } from './spendee/learn';
 import { groupByTransaction, makeSuggestion, upsertSuggestion, type Suggestion } from './spendee/review';
 import { getModel, getStore, saveModel, saveRules, setStore } from './spendee/storage';
 import { sendToSpendee } from './ui/spendee-tab';
@@ -164,7 +164,7 @@ async function classifyScreen() {
 }
 
 // ── Retraining (declined suggestions, grouped per transaction) ──
-const inputStyle = 'width:130px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;background:transparent;color:inherit;';
+const selectStyle = 'padding:4px 6px;border:1px solid var(--border);border-radius:6px;background:transparent;color:inherit;max-width:160px;';
 
 function renderDeclined(items: Suggestion[]): void {
   const groups = groupByTransaction(items);
@@ -178,24 +178,38 @@ function renderDeclined(items: Suggestion[]): void {
   const rows = [...groups.entries()]
     .map(([txKey, sugs]) => {
       const base = sugs[0];
-      const declinedCat = sugs.find((s) => s.kind === 'category');
+      const declinedCat = sugs.find((s) => s.kind === 'category')?.value ?? '';
       const declinedLabels = sugs.filter((s) => s.kind === 'label').map((s) => s.value);
-      const declinedSummary = [declinedCat ? `→ ${declinedCat.value}` : '', ...declinedLabels.map((l) => `+${l}`)]
-        .filter(Boolean)
-        .join(' ');
+      const wallet = walletNames.get(base.walletId) ?? base.walletId.slice(0, 8);
+
+      const catOptions = [...new Set([...(declinedCat ? [declinedCat] : []), ...availableCategories])];
+      const categorySelect = `<select data-field="category" style="${selectStyle}"><option value="">— none —</option>${catOptions
+        .map((c) => `<option value="${escapeHtml(c)}" ${c === declinedCat ? 'selected' : ''}>${escapeHtml(c)}</option>`)
+        .join('')}</select>`;
+
+      const labelOptions = [...new Set([...declinedLabels, ...availableLabels])];
+      const labelChecks = labelOptions.length
+        ? labelOptions
+            .map(
+              (l) =>
+                `<label style="display:inline-flex;align-items:center;gap:3px;margin:0 8px 3px 0;white-space:nowrap;"><input type="checkbox" data-label="${escapeHtml(l)}" ${declinedLabels.includes(l) ? 'checked' : ''} /> ${escapeHtml(l)}</label>`,
+            )
+            .join('')
+        : '<span class="muted">no labels learned yet</span>';
+
       return `<tr data-txkey="${escapeHtml(txKey)}">
-        <td title="${escapeHtml(base.note)}">${escapeHtml(base.note.slice(0, 50))}</td>
+        <td>${escapeHtml(wallet)}</td>
+        <td title="${escapeHtml(base.note)}">${escapeHtml(base.note.slice(0, 44))}</td>
         <td>${escapeHtml(base.amount)}</td>
         <td class="muted">${escapeHtml(base.fromCategory)}</td>
-        <td class="muted">${escapeHtml(declinedSummary)}</td>
-        <td><input type="text" data-field="category" value="${escapeHtml(declinedCat?.value ?? '')}" placeholder="category" style="${inputStyle}" /></td>
-        <td><input type="text" data-field="labels" value="${escapeHtml(declinedLabels.join(', '))}" placeholder="labels" style="${inputStyle}" /></td>
+        <td>${categorySelect}</td>
+        <td style="max-width:280px;">${labelChecks}</td>
         <td style="white-space:nowrap"><button data-approve="${escapeHtml(txKey)}">Queue</button> <button class="secondary" data-reject="${escapeHtml(txKey)}">Reject</button></td>
       </tr>`;
     })
     .join('');
   el.innerHTML = `<table>
-    <thead><tr><th>Note</th><th>Amount</th><th>Current</th><th>Declined</th><th>Category</th><th>Labels</th><th></th></tr></thead>
+    <thead><tr><th>Wallet</th><th>Note</th><th>Amount</th><th>Current</th><th>Category</th><th>Labels</th><th></th></tr></thead>
     <tbody>${rows}</tbody></table>`;
 }
 
@@ -220,13 +234,10 @@ function initRetraining(): void {
     const base = group[0];
     const row = approveBtn!.closest('tr');
     if (!base || !row) return;
-    const category = (row.querySelector('[data-field="category"]') as HTMLInputElement).value.trim();
-    const labels = (row.querySelector('[data-field="labels"]') as HTMLInputElement).value
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const category = (row.querySelector('[data-field="category"]') as HTMLSelectElement).value.trim();
+    const labels = [...row.querySelectorAll<HTMLInputElement>('input[data-label]:checked')].map((i) => i.dataset.label ?? '');
     if (!category && labels.length === 0) {
-      setStatus('Set a category or labels before queuing.');
+      setStatus('Pick a category or at least one label before queuing.');
       return;
     }
     const meta = { note: base.note, amount: base.amount, fromCategory: base.fromCategory };
@@ -237,10 +248,13 @@ function initRetraining(): void {
     for (const label of labels) {
       approved = upsertSuggestion(approved, makeSuggestion(base.walletId, base.fingerprint, meta, 'label', label, false, Date.now()));
     }
+    // Learn from the correction: reinforce the model with the fixed category/labels.
+    const model = reinforceModel(store.model, base.walletId, base.note, base.amount, category || undefined, labels, Date.now());
+
     declined = stillDeclined;
-    await setStore({ ...store, declined, approved });
+    await setStore({ ...store, declined, approved, model });
     renderDeclined(declined);
-    setStatus('Queued — run “Process approved” on the wallet screen to apply it.');
+    setStatus('Queued and learned — run “Process approved” on the wallet screen to apply it.');
   });
 }
 
@@ -253,11 +267,26 @@ function activateTab(name: string): void {
 // ── State ──
 let rules: Rule[] = [];
 let declined: Suggestion[] = [];
+let availableCategories: string[] = [];
+let availableLabels: string[] = [];
+let walletNames = new Map<string, string>();
+
+const TRANSFER_PREFIX = 'Transfer → ';
 
 async function load(): Promise<void> {
   const store = await getStore();
   rules = store.rules;
   declined = store.declined;
+  walletNames = new Map(store.catalog.wallets.map((w) => [w.id, w.name]));
+  availableCategories = [
+    ...new Set([
+      ...store.catalog.categories.map((c) => c.name),
+      ...store.model.categoryPatterns.map((p) => p.target).filter((t) => !t.startsWith(TRANSFER_PREFIX)),
+    ]),
+  ].sort((a, b) => a.localeCompare(b));
+  availableLabels = [
+    ...new Set([...store.catalog.labels.map((l) => l.name), ...store.model.labelPatterns.map((p) => p.target)]),
+  ].sort((a, b) => a.localeCompare(b));
   renderCatalog(store.catalog);
   renderRules(rules);
   renderModel(store.model);

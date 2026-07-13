@@ -168,7 +168,7 @@ src/
     ├── catalog.ts            # Catalog types, mergeCatalog (learning), scanWallets
     ├── classify.ts           # Rule type, matchRule, classifyTransaction, planChanges
     ├── features.ts           # shared note→key normalization + amount helpers
-    ├── learn.ts              # learned model: learnModel, classifyWithModel, explainClassification, mergeModels
+    ├── learn.ts              # learned model: learnModel, classifyWithModel, explainClassification, reinforceModel, mergeModels
     ├── review.ts             # per-suggestion model (category + each label separately) + queue helpers
     ├── overlay.ts            # in-page badges: suggested change + Approve/Decline/Debug actions
     ├── debug-panel.ts        # floating "why did it choose this?" explanation panel
@@ -235,8 +235,12 @@ extraction, learning, or editing (verified live). The logo is a
   (`changeFromSuggestions`) into one change and applies it via `applyChange`,
   then dequeues them. The popup shows approved (this screen / total) and declined
   counts as **distinct transactions**.
-- The **options → Retraining** tab lists declined items grouped per transaction;
-  the user corrects the category/labels (→ approved queue) or rejects them.
+- The **options → Retraining** tab lists declined items grouped per transaction
+  (with wallet, note, amount, current category). The user picks the correct
+  category from a dropdown and labels from checkboxes (multi-select, sourced from
+  the catalog + learned model), then queues it (→ approved) or rejects it.
+  Queuing also **reinforces the model** (`reinforceModel`) with the corrected
+  category/labels, so the classifier learns from the fix.
 - Debug opens `debug-panel.ts` with the full reasoning (`explainClassification`):
   matched patterns with counts/amounts, per-category scores, label fractions.
 
