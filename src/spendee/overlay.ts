@@ -258,14 +258,19 @@ function fitCategoryPill(badge: HTMLElement): void {
 
 function renderRow(row: HTMLElement, tx: Transaction): void {
   row.querySelectorAll(`[${MARK}="badge"]`).forEach((b) => b.remove());
+  const key = txKeyFor(tx);
   const categoryBadge = makeCategoryBadge(tx);
+  categoryBadge.dataset.asRow = key;
   const catHost = categoryHost(row, tx);
   if (catHost) {
     catHost.appendChild(categoryBadge);
     fitCategoryPill(categoryBadge);
   }
   const labelsBadge = makeLabelsBadge(tx);
-  if (labelsBadge) labelsHost(row, tx)?.appendChild(labelsBadge);
+  if (labelsBadge) {
+    labelsBadge.dataset.asRow = key;
+    labelsHost(row, tx)?.appendChild(labelsBadge);
+  }
 }
 
 function clearBadges(): void {
@@ -285,7 +290,10 @@ function annotate(): void {
       currentWallet = walletId;
     }
     for (const { element, transaction } of collectTransactionRows()) {
-      if (element.querySelector(`[${MARK}="badge"]`)) continue;
+      // Re-render if the badge is missing OR stale (the row's DOM node was reused
+      // by the app for a different transaction — a common React reconciliation).
+      const existing = element.querySelector<HTMLElement>(`[${MARK}="badge"]`);
+      if (existing && existing.dataset.asRow === txKeyFor(transaction)) continue;
       renderRow(element, transaction);
     }
   } finally {
