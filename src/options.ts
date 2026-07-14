@@ -2,7 +2,7 @@
 // (categories, labels, wallets) and manage automation rules.
 
 import type { Rule } from './spendee/classify';
-import { mergeModels, reinforceModel, type ClassifierModel } from './spendee/learn';
+import { forgetWallet, mergeModels, reinforceModel, type ClassifierModel } from './spendee/learn';
 import { groupByTransaction, makeSuggestion, upsertSuggestion, type Suggestion } from './spendee/review';
 import { defaultSettings, normalizeSettings, type Settings } from './spendee/settings';
 import { clearAllData, getModel, getStore, saveModel, saveRules, saveSettings, setStore } from './spendee/storage';
@@ -117,10 +117,18 @@ function renderModel(model: ClassifierModel): void {
     return;
   }
   const wallets = [...perWallet.entries()]
-    .map(([id, w]) => `<tr><td class="muted">${escapeHtml(id)}</td><td>${w.cat}</td><td>${w.lab}</td></tr>`)
+    .map(([id, w]) => {
+      const name = walletNames.get(id) ?? id;
+      return `<tr>
+        <td title="${escapeHtml(id)}">${escapeHtml(name)}</td>
+        <td>${w.cat}</td>
+        <td>${w.lab}</td>
+        <td style="text-align:right"><button class="secondary" data-forget="${escapeHtml(id)}">Delete</button></td>
+      </tr>`;
+    })
     .join('');
   el.innerHTML = `<p class="muted">Learned ${model.learnedAt ? new Date(model.learnedAt).toLocaleString() : 'never'} · ${model.categoryPatterns.length} category + ${model.labelPatterns.length} label patterns.</p>
-    <table><thead><tr><th>Wallet</th><th>Category patterns</th><th>Label patterns</th></tr></thead><tbody>${wallets}</tbody></table>`;
+    <table><thead><tr><th>Wallet</th><th>Category patterns</th><th>Label patterns</th><th></th></tr></thead><tbody>${wallets}</tbody></table>`;
 }
 
 function download(filename: string, text: string): void {
@@ -337,6 +345,18 @@ function initModelActions(): void {
     } catch (error) {
       setStatus(`Import failed: ${error instanceof Error ? error.message : String(error)}`);
     }
+  });
+  // Delegated: delete one wallet's learned model (the table is re-rendered).
+  $('model-stats')?.addEventListener('click', async (e) => {
+    const btn = (e.target as HTMLElement).closest('button[data-forget]') as HTMLElement | null;
+    if (!btn) return;
+    const walletId = btn.dataset.forget ?? '';
+    const name = walletNames.get(walletId) ?? walletId;
+    if (!confirm(`Delete the learned model for “${name}”? This removes its patterns from the extension's memory (it does not touch Spendee).`)) return;
+    const model = forgetWallet(await getModel(), walletId);
+    await saveModel(model);
+    renderModel(model);
+    setStatus(`Deleted the learned model for ${name}.`);
   });
 }
 

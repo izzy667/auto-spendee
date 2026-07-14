@@ -115,6 +115,15 @@ export function learnModel(
   };
 }
 
+/** Remove all learned patterns for one wallet from the model. Immutable. */
+export function forgetWallet(model: ClassifierModel, walletId: string): ClassifierModel {
+  return {
+    ...model,
+    categoryPatterns: model.categoryPatterns.filter((p) => p.walletId !== walletId),
+    labelPatterns: model.labelPatterns.filter((p) => p.walletId !== walletId),
+  };
+}
+
 /** Merge two models (union of patterns by wallet); used for import. */
 export function mergeModels(a: ClassifierModel, b: ClassifierModel): ClassifierModel {
   const wallets = new Set(b.categoryPatterns.concat(b.labelPatterns).map((p) => p.walletId));
