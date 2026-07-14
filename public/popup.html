@@ -7,77 +7,181 @@
     <style>
       :root {
         color-scheme: light dark;
-        --accent: #24c6a0;
-        --muted: #6b7280;
-        --border: #e5e7eb;
-        --danger: #b91c1c;
+        --brand: #24c6a0;
+        --brand-strong: #12a982;
+        --brand-soft: rgba(36, 198, 160, 0.1);
+        --bg: #ffffff;
+        --surface: #f6f8fa;
+        --surface-2: #eef1f5;
+        --border: #e6eaef;
+        --text: #0f1720;
+        --muted: #6b7684;
+        --danger: #e5484d;
+        --shadow-sm: 0 1px 2px rgba(15, 23, 32, 0.06);
+        --shadow-lg: 0 6px 22px rgba(15, 23, 32, 0.09);
+        --radius: 14px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --brand-soft: rgba(36, 198, 160, 0.14);
+          --bg: #0e1420;
+          --surface: #161d2b;
+          --surface-2: #1e2637;
+          --border: #273143;
+          --text: #e7ecf3;
+          --muted: #93a1b3;
+          --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+          --shadow-lg: 0 8px 26px rgba(0, 0, 0, 0.4);
+        }
       }
       * { box-sizing: border-box; }
+      html { color-scheme: light dark; }
+      button { -webkit-appearance: none; appearance: none; }
       body {
-        width: 440px;
+        width: 396px;
         margin: 0;
-        padding: 14px;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        padding: 16px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         font-size: 13px;
+        -webkit-font-smoothing: antialiased;
       }
-      header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-      h1 { margin: 0; font-size: 15px; }
-      .status { color: var(--muted); margin: 0 0 6px; }
-      .status .value { color: var(--accent); font-weight: 600; }
-      .counts { color: var(--muted); margin: 2px 0 4px; }
-      .counts b { color: inherit; }
-      button {
-        padding: 7px 12px; border: 0; border-radius: 8px; background: var(--accent);
-        color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
+      svg { display: block; }
+
+      /* Header */
+      header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+      .brand { display: flex; align-items: center; gap: 9px; }
+      .brand img { width: 26px; height: 26px; border-radius: 7px; box-shadow: var(--shadow-sm); }
+      .brand span { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+      .icon-btn {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 32px; height: 32px; padding: 0; border-radius: 9px;
+        background: var(--surface); color: var(--muted);
+        border: 1px solid var(--border); cursor: pointer; transition: all 0.15s ease;
       }
-      button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
-      button.danger { background: transparent; color: var(--danger); border: 1px solid rgba(185, 28, 28, 0.45); }
-      button:hover { filter: brightness(0.96); }
-      button:disabled { opacity: 0.5; cursor: default; }
-      /* Section headings with a trailing rule. */
-      .section-title {
-        display: flex; align-items: center; gap: 10px; margin: 16px 0 8px;
-        color: var(--muted); font-size: 11px; font-weight: 700;
-        text-transform: uppercase; letter-spacing: 0.04em;
+      .icon-btn:hover { color: var(--text); background: var(--surface-2); }
+
+      /* Status */
+      .status { display: flex; align-items: center; gap: 7px; color: var(--muted); margin: 0 0 14px 2px; font-size: 12px; }
+      .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: 0 0 auto; transition: background 0.2s ease; }
+      .dot[data-state="ready"] { background: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+      .dot[data-state="idle"] { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.16); }
+      .dot[data-state="off"] { background: var(--danger); box-shadow: 0 0 0 3px rgba(229, 72, 77, 0.16); }
+
+      /* Queue hero card */
+      .queue {
+        background: linear-gradient(180deg, var(--brand-soft), transparent), var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 16px;
+        box-shadow: var(--shadow-lg);
       }
-      .section-title::after { content: ""; flex: 1; height: 1px; background: var(--border); }
-      /* The one primary action stands out: full width and larger. */
-      button.primary { width: 100%; padding: 11px 12px; font-size: 14px; }
-      .toolbar { display: flex; gap: 6px; flex-wrap: wrap; }
-      .row-split { display: flex; justify-content: space-between; gap: 6px; margin-top: 8px; }
+      .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--brand-strong); }
+      .queue-num { display: flex; align-items: baseline; gap: 8px; margin: 6px 0 2px; }
+      .queue-num b { font-size: 34px; font-weight: 800; line-height: 1; letter-spacing: -0.02em; }
+      .queue-num span { font-size: 13px; color: var(--muted); font-weight: 500; }
+      .queue-sub { font-size: 12px; color: var(--muted); margin-bottom: 14px; }
+      .queue-sub b { color: var(--text); font-weight: 600; }
+
+      /* Buttons */
+      .btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+        padding: 9px 14px; border: 0; border-radius: 10px;
+        font-size: 13px; font-weight: 600; cursor: pointer;
+        font-family: inherit; transition: transform 0.12s ease, filter 0.12s ease, background 0.15s ease;
+      }
+      .btn svg { width: 16px; height: 16px; }
+      .btn-primary {
+        width: 100%; padding: 11px;
+        background: linear-gradient(180deg, var(--brand), var(--brand-strong));
+        color: #fff; box-shadow: 0 4px 14px rgba(18, 169, 130, 0.34);
+      }
+      .btn-primary:hover:not(:disabled) { filter: brightness(1.04); transform: translateY(-1px); }
+      .btn-primary:active:not(:disabled) { transform: translateY(0); }
+      .btn-primary:disabled { opacity: 0.45; box-shadow: none; cursor: default; }
+      .btn-ghost {
+        flex: 1; background: var(--surface); color: var(--text); border: 1px solid var(--border);
+      }
+      .btn-ghost:hover:not(:disabled) { background: var(--surface-2); }
+      .btn-ghost svg { color: var(--brand-strong); }
+      .btn:disabled { opacity: 0.45; cursor: default; }
+      .btn-ghost:disabled svg { color: var(--muted); }
+
+      .queue-actions { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+      .link {
+        background: none; border: 0; padding: 4px 6px; margin: 0; cursor: pointer;
+        font-family: inherit; font-size: 12px; font-weight: 600; color: var(--muted);
+        border-radius: 7px; transition: color 0.15s ease, background 0.15s ease;
+      }
+      .link:hover { color: var(--text); background: var(--surface-2); }
+      .link.danger { color: var(--danger); margin-left: auto; }
+      .link.danger:hover { background: rgba(229, 72, 77, 0.1); }
+
+      /* Learning section */
+      .section-label {
+        display: flex; align-items: center; gap: 10px; margin: 18px 2px 9px;
+        font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted);
+      }
+      .section-label::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+      .btn-row { display: flex; gap: 8px; }
+
+      /* Catalog stat strip */
+      .catalog {
+        display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 16px;
+      }
+      .stat {
+        background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+        padding: 9px 6px; text-align: center;
+      }
+      .stat b { display: block; font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+      .stat span { font-size: 10.5px; color: var(--muted); }
     </style>
   </head>
   <body>
     <header>
-      <h1>Auto Spendee</h1>
-      <button class="secondary" id="settings">Settings</button>
+      <div class="brand">
+        <img src="icons/icon48.png" alt="" />
+        <span>Auto Spendee</span>
+      </div>
+      <button class="icon-btn" id="settings" title="Settings">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
     </header>
-    <p class="status">Status: <span class="value" id="status">…</span></p>
-    <p class="counts">
-      Catalog:
-      <b id="c-categories">0</b> categories ·
-      <b id="c-labels">0</b> labels ·
-      <b id="c-wallets">0</b> wallets ·
-      <b id="c-patterns">0</b> patterns
-    </p>
 
-    <div class="section-title">Change queue</div>
-    <p class="counts">
-      Approved: <b id="r-approved-view">0</b> here / <b id="r-approved-total">0</b> total ·
-      Declined: <b id="r-declined">0</b>
-    </p>
-    <button class="primary" id="process" disabled>▶ Process approved</button>
-    <div class="row-split">
-      <button class="secondary" id="tuning">Tuning…</button>
-      <button class="danger" id="clear-approved" title="Discard all pending approvals (retraining data is kept)">
-        Clear queue
+    <div class="status"><span class="dot" id="status-dot"></span><span id="status">…</span></div>
+
+    <section class="queue">
+      <span class="eyebrow">Ready to apply</span>
+      <div class="queue-num"><b id="r-approved-view">0</b><span>approved on this screen</span></div>
+      <div class="queue-sub"><b id="r-approved-total">0</b> in memory · <b id="r-declined">0</b> declined</div>
+      <button class="btn btn-primary" id="process" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        Process approved
+      </button>
+      <div class="queue-actions">
+        <button class="link" id="tuning">Tuning</button>
+        <button class="link danger" id="clear-approved" title="Discard all pending approvals (retraining data is kept)">Clear queue</button>
+      </div>
+    </section>
+
+    <div class="section-label">Learning</div>
+    <div class="btn-row">
+      <button class="btn btn-ghost" id="learn" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.6L18.5 9.4l-4.7 1.8L12 16l-1.8-4.8L5.5 9.4l4.7-1.8z"/><path d="M19 14v4M21 16h-4"/></svg>
+        Learn transactions
+      </button>
+      <button class="btn btn-ghost" id="refresh" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15"/></svg>
+        Refresh categories
       </button>
     </div>
 
-    <div class="section-title">Learning</div>
-    <div class="toolbar">
-      <button class="secondary" id="learn">Learn transactions</button>
-      <button class="secondary" id="refresh">Refresh categories</button>
+    <div class="catalog">
+      <div class="stat"><b id="c-categories">0</b><span>categories</span></div>
+      <div class="stat"><b id="c-labels">0</b><span>labels</span></div>
+      <div class="stat"><b id="c-wallets">0</b><span>wallets</span></div>
+      <div class="stat"><b id="c-patterns">0</b><span>patterns</span></div>
     </div>
 
     <script src="popup.js"></script>

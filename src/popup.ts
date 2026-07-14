@@ -6,11 +6,24 @@ import { clearApproved, getCatalog, getModel } from './spendee/storage';
 
 const $ = (id: string) => document.getElementById(id);
 const statusEl = $('status');
+const statusDot = $('status-dot');
+const learnButton = $('learn') as HTMLButtonElement | null;
 const refreshButton = $('refresh') as HTMLButtonElement | null;
 const processButton = $('process') as HTMLButtonElement | null;
 
 function setStatus(message: string): void {
   if (statusEl) statusEl.textContent = message;
+}
+
+function setStatusDot(state: 'ready' | 'idle' | 'off'): void {
+  if (statusDot) statusDot.dataset.state = state;
+}
+
+/** Learn/Refresh only make sense on a wallet transactions page — disable them
+ *  elsewhere so they can't be triggered against the wrong screen. */
+function setActionsEnabled(onTransactionsPage: boolean): void {
+  if (learnButton) learnButton.disabled = !onTransactionsPage;
+  if (refreshButton) refreshButton.disabled = !onTransactionsPage;
 }
 
 async function activeTabId(): Promise<number | null> {
@@ -35,15 +48,21 @@ async function refreshStatus(): Promise<void> {
   const tabId = await activeTabId();
   if (tabId == null) {
     setStatus('No active tab');
+    setStatusDot('off');
+    setActionsEnabled(false);
     return;
   }
   try {
     const response = await send(tabId, { type: 'PING' });
     if (response.type === 'PONG') {
       setStatus(response.onTransactionsPage ? 'Ready (transactions page)' : 'Open a wallet transactions page');
+      setStatusDot(response.onTransactionsPage ? 'ready' : 'idle');
+      setActionsEnabled(response.onTransactionsPage);
     }
   } catch {
     setStatus('Open Spendee (app.spendee.com) first');
+    setStatusDot('off');
+    setActionsEnabled(false);
   }
 }
 
@@ -93,12 +112,8 @@ async function refreshReviewStats(): Promise<void> {
       $('r-approved-view')!.textContent = String(response.approvedCurrentView);
       $('r-approved-total')!.textContent = String(response.approvedTotal);
       $('r-declined')!.textContent = String(response.declinedTotal);
-      if (processButton) {
-        processButton.disabled = response.approvedCurrentView === 0;
-        processButton.textContent = response.approvedCurrentView
-          ? `▶ Process approved (${response.approvedCurrentView})`
-          : '▶ Process approved';
-      }
+      // The count is shown in the hero card; the button keeps its icon + label.
+      if (processButton) processButton.disabled = response.approvedCurrentView === 0;
     }
   } catch {
     // Not on a Spendee tab — leave counts at 0.

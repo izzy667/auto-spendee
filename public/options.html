@@ -7,91 +7,131 @@
     <style>
       :root {
         color-scheme: light dark;
+        --brand: #24c6a0;
+        --brand-strong: #12a982;
+        --brand-soft: rgba(36, 198, 160, 0.1);
         --accent: #24c6a0;
-        --muted: #6b7280;
-        --border: #e5e7eb;
-        --bg-soft: rgba(127, 127, 127, 0.06);
+        --bg: #ffffff;
+        --surface: #f6f8fa;
+        --surface-2: #eef1f5;
+        --border: #e6eaef;
+        --text: #0f1720;
+        --muted: #6b7684;
+        --danger: #e5484d;
+        --shadow-sm: 0 1px 2px rgba(15, 23, 32, 0.06);
+        --shadow-lg: 0 6px 22px rgba(15, 23, 32, 0.08);
+        --radius: 14px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --brand-soft: rgba(36, 198, 160, 0.14);
+          --bg: #0e1420;
+          --surface: #161d2b;
+          --surface-2: #1e2637;
+          --border: #273143;
+          --text: #e7ecf3;
+          --muted: #93a1b3;
+          --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+          --shadow-lg: 0 8px 26px rgba(0, 0, 0, 0.38);
+        }
       }
       * { box-sizing: border-box; }
       body {
-        margin: 0;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-        font-size: 14px;
-        line-height: 1.5;
-        max-width: 960px;
         margin: 0 auto;
-        padding: 24px;
+        max-width: 860px;
+        padding: 32px 24px 64px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        font-size: 14px;
+        line-height: 1.55;
+        -webkit-font-smoothing: antialiased;
       }
-      header {
-        display: flex;
-        align-items: baseline;
-        justify-content: space-between;
-        gap: 12px;
-        flex-wrap: wrap;
-        margin-bottom: 4px;
-      }
-      h1 { font-size: 20px; margin: 0; }
-      h2 { font-size: 15px; margin: 24px 0 8px; }
+      button { -webkit-appearance: none; appearance: none; font-family: inherit; }
+      svg { display: block; }
+
+      header { display: flex; align-items: center; gap: 13px; margin-bottom: 2px; }
+      header img { width: 34px; height: 34px; border-radius: 9px; box-shadow: var(--shadow-sm); }
+      h1 { font-size: 20px; margin: 0; font-weight: 700; letter-spacing: -0.01em; }
+      h2 { font-size: 15px; margin: 0 0 12px; font-weight: 700; }
+      .updated { font-size: 12.5px; color: var(--muted); }
       .muted { color: var(--muted); }
-      .updated { font-size: 12px; }
+      #status { color: var(--brand-strong); font-size: 13px; font-weight: 600; min-height: 18px; margin: 12px 0 0; }
+
+      /* Buttons */
       button {
-        padding: 7px 12px;
-        border: 0;
-        border-radius: 8px;
-        background: var(--accent);
-        color: #fff;
-        font-weight: 600;
-        cursor: pointer;
-        font-size: 13px;
+        padding: 8px 14px; border: 0; border-radius: 10px; cursor: pointer;
+        font-size: 13px; font-weight: 600;
+        background: linear-gradient(180deg, var(--brand), var(--brand-strong)); color: #fff;
+        box-shadow: 0 3px 10px rgba(18, 169, 130, 0.28);
+        transition: transform 0.12s ease, filter 0.12s ease, background 0.15s ease;
       }
-      button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
-      button.danger { background: #b91c1c; color: #fff; }
-      button:hover { filter: brightness(0.96); }
-      button:disabled { opacity: 0.5; cursor: default; }
-      nav.tabs { display: flex; gap: 6px; margin: 16px 0; border-bottom: 1px solid var(--border); }
+      button:hover:not(:disabled) { filter: brightness(1.04); transform: translateY(-1px); }
+      button:active:not(:disabled) { transform: translateY(0); }
+      button.secondary { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); box-shadow: none; }
+      button.secondary:hover:not(:disabled) { background: var(--border); filter: none; transform: translateY(-1px); }
+      button.danger { background: var(--danger); color: #fff; box-shadow: 0 3px 10px rgba(229, 72, 77, 0.28); }
+      button:disabled { opacity: 0.45; cursor: default; box-shadow: none; transform: none; }
+
+      /* Tabs */
+      nav.tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 22px 0 18px; border-bottom: 1px solid var(--border); }
       nav.tabs button {
-        background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent;
-        border-radius: 0; padding: 8px 12px; font-weight: 600;
+        background: none; color: var(--muted); border: 0; box-shadow: none;
+        border-bottom: 2px solid transparent; border-radius: 0; padding: 9px 13px; margin-bottom: -1px; font-weight: 600;
+        transition: color 0.15s ease, border-color 0.15s ease;
       }
-      nav.tabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
+      nav.tabs button:hover:not(.active) { color: var(--text); transform: none; filter: none; }
+      nav.tabs button.active { color: var(--brand-strong); border-bottom-color: var(--brand); }
+
+      /* Section = card */
       section { display: none; }
-      section.active { display: block; }
-      .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-      .chip {
-        padding: 3px 10px; border-radius: 999px; background: var(--bg-soft);
-        border: 1px solid var(--border); font-size: 13px;
+      section.active {
+        display: block; background: var(--surface); border: 1px solid var(--border);
+        border-radius: var(--radius); padding: 20px 22px; box-shadow: var(--shadow-lg);
       }
-      .chip small { color: var(--muted); }
+
+      .chips { display: flex; flex-wrap: wrap; gap: 7px; }
+      .chip { padding: 4px 11px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); font-size: 13px; }
+      .chip small { color: var(--muted); margin-left: 4px; }
+
       table { width: 100%; border-collapse: collapse; }
-      th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-      th { color: var(--muted); font-weight: 600; font-size: 12px; }
-      .count { color: var(--muted); font-weight: 400; }
-      .empty { color: var(--muted); padding: 12px 0; }
-      form.rule { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; padding: 12px; background: var(--bg-soft); border-radius: 10px; }
-      form.rule label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); gap: 3px; }
-      form.rule input[type="text"] { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; }
-      form.rule .row-check { flex-direction: row; align-items: center; gap: 6px; }
-      form.rule .actions { grid-column: 1 / -1; display: flex; gap: 8px; }
-      .banner { padding: 8px 12px; border-radius: 8px; background: rgba(36,198,160,0.12); color: var(--accent); margin: 8px 0; font-size: 13px; }
-      .config-row { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 14px 0; border-bottom: 1px solid var(--border); }
+      th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+      th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+      tbody tr:last-child td { border-bottom: 0; }
+      tbody tr:hover { background: var(--bg); }
+      .count { color: var(--muted); font-weight: 500; font-size: 13px; }
+      .empty { color: var(--muted); padding: 14px 0; }
+      select { background: var(--bg); color: inherit; border: 1px solid var(--border); border-radius: 8px; padding: 5px 7px; font: inherit; }
+
+      /* Configuration */
+      .config-row { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 16px 0; border-bottom: 1px solid var(--border); }
+      .config-row:last-child { border-bottom: 0; }
       .config-title { font-weight: 600; margin-bottom: 2px; }
-      .config-row .muted { font-size: 12px; max-width: 560px; }
-      .config-control { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
-      .config-control input[type="range"] { width: 160px; accent-color: var(--accent); }
-      .config-control input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
-      .config-val { font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; color: var(--muted); font-weight: 600; }
+      .config-row .muted { font-size: 12.5px; max-width: 560px; }
+      .config-control { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+      .config-control input[type="range"] { width: 170px; accent-color: var(--brand); }
+      .config-control input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--brand); }
+      .config-val { font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; color: var(--muted); font-weight: 700; }
       .config-row.disabled { opacity: 0.45; }
       .config-row.disabled .config-control { pointer-events: none; }
+
+      /* Rule form (Rules tab, currently hidden) */
+      form.rule { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; padding: 14px; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; }
+      form.rule label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); gap: 4px; }
+      form.rule input[type="text"] { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; }
+      form.rule .row-check { flex-direction: row; align-items: center; gap: 6px; }
+      form.rule .actions { grid-column: 1 / -1; display: flex; gap: 8px; }
     </style>
   </head>
   <body>
     <header>
+      <img src="icons/icon48.png" alt="" />
       <div>
         <h1>Auto Spendee — Settings</h1>
-        <div class="updated muted" id="updated">Catalog never refreshed.</div>
+        <div class="updated" id="updated">Catalog never refreshed.</div>
       </div>
     </header>
-    <div id="status" class="muted"></div>
+    <div id="status"></div>
 
     <nav class="tabs" id="tabs">
       <button data-tab="config" class="active">Configuration</button>
