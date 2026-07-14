@@ -39,6 +39,8 @@ let dismissedKeys = new Set<string>();
 let currentWallet: string | null = null;
 let scheduled = false;
 let observer: MutationObserver | null = null;
+let abortRequested = false;
+let processingOverlay: HTMLElement | null = null;
 
 type State = 'pending' | 'approved' | 'declined';
 
@@ -289,7 +291,16 @@ function annotate(): void {
       clearBadges();
       currentWallet = walletId;
     }
-    for (const { element, transaction } of collectTransactionRows()) {
+    const rows = collectTransactionRows();
+    // Drop orphaned badges. On re-render (e.g. after processing) the app can
+    // recycle a row's DOM, leaving a previously-injected badge stranded on an
+    // emptied node that is no longer a transaction row — it never comes back
+    // through collectTransactionRows, so remove any badge not inside a live row.
+    const rowElements = rows.map((r) => r.element);
+    document.querySelectorAll<HTMLElement>(`[${MARK}="badge"]`).forEach((badge) => {
+      if (!rowElements.some((el) => el.contains(badge))) badge.remove();
+    });
+    for (const { element, transaction } of rows) {
       // Re-render if the badge is missing OR stale (the row's DOM node was reused
       // by the app for a different transaction — a common React reconciliation).
       const existing = element.querySelector<HTMLElement>(`[${MARK}="badge"]`);
@@ -366,6 +377,74 @@ async function refreshFromStore(): Promise<{ modelChanged: boolean }> {
   return { modelChanged };
 }
 
+// ── Processing overlay (shown while approved changes are applied to Spendee) ──
+
+/** Show a full-screen "working" overlay with a progress line and an Abort
+ *  button, and pause auto-annotation while the editor is being driven. */
+export function beginProcessingOverlay(total: number): void {
+  abortRequested = false;
+  observer?.disconnect();
+  processingOverlay?.remove();
+
+  const backdrop = document.createElement('div');
+  backdrop.setAttribute(MARK, 'proc-backdrop');
+  backdrop.style.cssText =
+    'position:fixed;inset:0;z-index:2147483646;background:rgba(17,24,39,0.55);display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;';
+
+  const card = document.createElement('div');
+  card.style.cssText =
+    'background:#fff;color:#111827;border-radius:14px;padding:24px 28px;min-width:300px;max-width:90vw;box-shadow:0 12px 48px rgba(0,0,0,0.35);text-align:center;';
+
+  const head = document.createElement('div');
+  head.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;font-weight:700;font-size:15px;';
+  const logo = logoImg();
+  logo.setAttribute('width', '18');
+  logo.setAttribute('height', '18');
+  head.append(logo, document.createTextNode('Auto Spendee'));
+
+  const spinner = document.createElement('div');
+  spinner.style.cssText =
+    'width:30px;height:30px;border:3px solid rgba(36,198,160,0.25);border-top-color:#24c6a0;border-radius:50%;margin:16px auto 10px;';
+  spinner.animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], { duration: 900, iterations: Infinity });
+
+  const status = document.createElement('div');
+  status.setAttribute(MARK, 'proc-status');
+  status.style.cssText = 'color:#374151;font-size:13px;margin-bottom:16px;';
+  status.textContent = `Przetwarzanie 0 z ${total}…`;
+
+  const abort = document.createElement('button');
+  abort.setAttribute(MARK, 'abort');
+  abort.textContent = 'Przerwij';
+  abort.style.cssText =
+    'padding:8px 18px;border:1px solid #ef4444;border-radius:8px;background:#fff;color:#b91c1c;font-size:13px;font-weight:600;cursor:pointer;';
+
+  card.append(head, spinner, status, abort);
+  backdrop.append(card);
+  document.body.appendChild(backdrop);
+  processingOverlay = backdrop;
+}
+
+export function setProcessingStatus(text: string): void {
+  const status = processingOverlay?.querySelector<HTMLElement>(`[${MARK}="proc-status"]`);
+  if (status) status.textContent = text;
+}
+
+export function endProcessingOverlay(): void {
+  processingOverlay?.remove();
+  processingOverlay = null;
+  // Applied changes don't alter a row's txKey (category/labels aren't part of it),
+  // so the stale-badge check would skip re-rendering. Clear all badges and let
+  // annotation rebuild them fresh, reflecting the now-applied state.
+  clearBadges();
+  observer?.observe(document.documentElement, { childList: true, subtree: true });
+  schedule();
+}
+
+/** True once the user has clicked Abort on the processing overlay. */
+export function isAbortRequested(): boolean {
+  return abortRequested;
+}
+
 export async function startAutoClassifier(): Promise<void> {
   await refreshFromStore();
   observer = new MutationObserver(() => schedule());
@@ -387,11 +466,17 @@ export async function startAutoClassifier(): Promise<void> {
       if (!overlayNode) return;
       event.stopPropagation();
       event.preventDefault();
-      if (overlayNode.closest(`[${MARK}="backdrop"]`) || overlayNode.getAttribute(MARK) === 'close') {
+      const role = overlayNode.getAttribute(MARK);
+      if (role === 'abort') {
+        abortRequested = true;
+        setProcessingStatus('Przerywam — dokończę bieżącą zmianę…');
+        return;
+      }
+      if (role === 'proc-backdrop') return; // swallow clicks on the working overlay
+      if (overlayNode.closest(`[${MARK}="backdrop"]`) || role === 'close') {
         closeDebugPanel();
         return;
       }
-      const role = overlayNode.getAttribute(MARK);
       if (role === 'debug') {
         const found = findRow(overlayNode);
         if (found && currentWallet) showDebugPanel(explainClassification(found.transaction, model, currentWallet));

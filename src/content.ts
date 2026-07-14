@@ -8,10 +8,17 @@
 
 import { mergeCatalog, scanWallets } from './spendee/catalog';
 import { planChanges } from './spendee/classify';
+import { delay } from './spendee/dom';
 import { applyChange } from './spendee/edit';
 import { collectTransactionRows, extractTransactions, loadAllRows } from './spendee/extract';
 import { learnModel, predictWithModel } from './spendee/learn';
-import { startAutoClassifier } from './spendee/overlay';
+import {
+  beginProcessingOverlay,
+  endProcessingOverlay,
+  isAbortRequested,
+  setProcessingStatus,
+  startAutoClassifier,
+} from './spendee/overlay';
 import {
   currentWalletId,
   isTransactionsPage,
@@ -19,7 +26,7 @@ import {
   type ContentResponse,
   type PopupRequest,
 } from './spendee/messages';
-import { changeFromSuggestions, distinctTransactions, groupByTransaction, txKeyOf } from './spendee/review';
+import { changeFromSuggestions, distinctTransactions, groupByTransaction, residualChange, txKeyOf } from './spendee/review';
 import { getModel, getRules, getStore, saveCatalog, saveModel, setStore } from './spendee/storage';
 
 console.log('[Auto Spendee] Content script loaded on', location.href);
@@ -140,28 +147,64 @@ chrome.runtime.onMessage.addListener(
           }
           (async () => {
             await loadAllRows();
-            const rowKeys = new Set(collectTransactionRows().map((r) => txKeyOf(walletId, r.transaction)));
+            // Re-read the live transaction for a key each time: applying a change
+            // re-renders the list, so a snapshot taken once goes stale mid-batch.
+            const currentTx = (key: string) =>
+              collectTransactionRows().find((r) => txKeyOf(walletId, r.transaction) === key)?.transaction;
+            const initialKeys = new Set(collectTransactionRows().map((r) => txKeyOf(walletId, r.transaction)));
             const store = await getStore();
-            const groups = groupByTransaction(store.approved.filter((s) => s.walletId === walletId && rowKeys.has(s.txKey)));
+            const groups = groupByTransaction(
+              store.approved.filter((s) => s.walletId === walletId && initialKeys.has(s.txKey)),
+            );
             const outcomes: ApplyOutcome[] = [];
             let processed = 0;
             let failed = 0;
             const done = new Set<string>();
-            for (const [txKey, suggestions] of groups) {
-              const change = changeFromSuggestions(suggestions);
-              if (!change) continue;
-              const result = await applyChange(change);
-              outcomes.push({ change, ok: result.ok, message: result.message });
-              if (result.ok) {
-                processed += 1;
-                done.add(txKey);
-              } else {
-                failed += 1;
+            const entries = [...groups.entries()];
+            const total = entries.length;
+            let aborted = false;
+            beginProcessingOverlay(total);
+            try {
+              for (let i = 0; i < entries.length; i++) {
+                if (isAbortRequested()) {
+                  aborted = true;
+                  break;
+                }
+                const [txKey, suggestions] = entries[i];
+                setProcessingStatus(`Przetwarzanie ${i + 1} z ${total}…`);
+                const change = changeFromSuggestions(suggestions);
+                if (!change) continue;
+                // Skip parts already applied so re-processing is idempotent.
+                const residual = residualChange(change, currentTx(txKey));
+                if (!residual) {
+                  processed += 1;
+                  done.add(txKey);
+                  continue;
+                }
+                let result = await applyChange(residual);
+                // A "nothing changed / timed out" failure during a batch is often a
+                // false negative: the edit did land but our in-editor detection
+                // raced the re-render. Let the list settle and verify against it.
+                if (!result.ok) {
+                  await delay(500);
+                  if (!residualChange(change, currentTx(txKey))) {
+                    result = { ok: true, message: 'Applied (verified on the list).' };
+                  }
+                }
+                outcomes.push({ change: residual, ok: result.ok, message: result.message });
+                if (result.ok) {
+                  processed += 1;
+                  done.add(txKey);
+                } else {
+                  failed += 1;
+                }
               }
+            } finally {
+              endProcessingOverlay();
             }
             const fresh = await getStore();
             await setStore({ ...fresh, approved: fresh.approved.filter((s) => !done.has(s.txKey)) });
-            sendResponse({ type: 'PROCESS_RESULT', ok: true, processed, failed, outcomes });
+            sendResponse({ type: 'PROCESS_RESULT', ok: true, processed, failed, outcomes, aborted });
           })();
           return true;
         }

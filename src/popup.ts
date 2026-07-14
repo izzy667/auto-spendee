@@ -2,7 +2,7 @@
 // refresh, and a link to the full settings page. No account data is written.
 
 import type { ContentResponse, PopupRequest } from './spendee/messages';
-import { getCatalog, getModel } from './spendee/storage';
+import { clearApproved, getCatalog, getModel } from './spendee/storage';
 import type { Transaction } from './spendee/types';
 
 const $ = (id: string) => document.getElementById(id);
@@ -157,7 +157,10 @@ processButton?.addEventListener('click', async () => {
   try {
     const response = await send(tabId, { type: 'PROCESS_APPROVED' });
     if (response.type === 'PROCESS_RESULT') {
-      setStatus(`Processed ${response.processed}, failed ${response.failed}.`);
+      const firstFail = response.outcomes.find((o) => !o.ok);
+      const reason = firstFail ? ` — ${firstFail.message}` : '';
+      const prefix = response.aborted ? 'Aborted. ' : '';
+      setStatus(`${prefix}Processed ${response.processed}, failed ${response.failed}.${reason}`);
       await refreshReviewStats();
     } else if (response.type === 'ERROR') {
       setStatus(`Error: ${response.message}`);
@@ -165,6 +168,12 @@ processButton?.addEventListener('click', async () => {
   } catch (error) {
     setStatus(`Error: ${error instanceof Error ? error.message : String(error)}`);
   }
+});
+
+$('clear-approved')?.addEventListener('click', async () => {
+  await clearApproved();
+  setStatus('Cleared the approved queue.');
+  await refreshReviewStats();
 });
 
 $('retraining')?.addEventListener('click', () => {

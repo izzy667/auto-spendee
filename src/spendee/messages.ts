@@ -31,7 +31,7 @@ export type ContentResponse =
   | { type: 'LEARN_RESULT'; ok: true; stats: LearnStats }
   | { type: 'CLASSIFY_RESULT'; ok: true; predictions: ModelPrediction[] }
   | { type: 'REVIEW_STATS_RESULT'; ok: true; approvedCurrentView: number; approvedTotal: number; declinedTotal: number }
-  | { type: 'PROCESS_RESULT'; ok: true; processed: number; failed: number; outcomes: ApplyOutcome[] }
+  | { type: 'PROCESS_RESULT'; ok: true; processed: number; failed: number; outcomes: ApplyOutcome[]; aborted?: boolean }
   | { type: 'APPLY_RESULT'; ok: true; outcomes: ApplyOutcome[] }
   | { type: 'ERROR'; ok: false; message: string };
 

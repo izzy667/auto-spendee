@@ -79,4 +79,14 @@ export async function saveDeclined(declined: Suggestion[]): Promise<void> {
   await setStore({ ...store, declined });
 }
 
+/**
+ * Empty the approved queue. This is the transient "ready to process" list, so
+ * clearing it only discards pending approvals — the declined (retraining) data
+ * and dismissed keys are kept. Used to recover from stale/orphaned entries.
+ */
+export async function clearApproved(): Promise<void> {
+  const store = await getStore();
+  await setStore({ ...store, approved: [] });
+}
+
 export { defaults as defaultStore };

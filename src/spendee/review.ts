@@ -3,6 +3,7 @@
 // or declined independently. Approved suggestions are later grouped back per
 // transaction to build one change to apply.
 
+import { baseLabelText, normalize } from './dom';
 import type { Transaction, TxChange, TxFingerprint } from './types';
 
 export type SuggestionKind = 'category' | 'label';
@@ -92,6 +93,40 @@ export function changeFromSuggestions(suggestions: Suggestion[]): TxChange | nul
     if (labels.length) change.labels = labels;
   }
   return change.category || change.transfer || change.labels ? change : null;
+}
+
+/**
+ * Reduce a change to only the parts not already applied on `current`, so
+ * re-processing is idempotent: a category equal to the current one is dropped,
+ * labels already present are filtered out, and a transfer to the current
+ * destination is dropped. Returns null when nothing is left to do (already
+ * satisfied). When `current` is unknown, the change is returned unchanged so it
+ * is still attempted.
+ */
+export function residualChange(change: TxChange, current: Transaction | undefined): TxChange | null {
+  if (!current) return change;
+  const out: TxChange = { fingerprint: change.fingerprint };
+  let meaningful = false;
+  if (change.transfer) {
+    if (normalize(current.transferTo ?? '') !== normalize(change.transfer.toWallet)) {
+      out.transfer = change.transfer;
+      meaningful = true;
+    }
+  } else {
+    if (change.category && normalize(change.category) !== normalize(current.categoryName)) {
+      out.category = change.category;
+      meaningful = true;
+    }
+    // Labels carry a trailing emoji in the UI; compare on the emoji-stripped base
+    // so an already-present decorated label counts as applied.
+    const have = new Set(current.labels.map((l) => baseLabelText(l)));
+    const missing = (change.labels ?? []).filter((l) => !have.has(baseLabelText(l)));
+    if (missing.length) {
+      out.labels = missing;
+      meaningful = true;
+    }
+  }
+  return meaningful ? out : null;
 }
 
 export function upsertSuggestion(list: Suggestion[], s: Suggestion): Suggestion[] {
