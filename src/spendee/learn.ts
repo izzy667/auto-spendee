@@ -49,6 +49,26 @@ function categoryTarget(tx: Transaction): string {
   return normalize(tx.categoryName);
 }
 
+/** Uncategorized income/expense buckets — never a correct target, so excluded
+ *  from learning (e.g. "Koszty (Nieskategoryzowane)", "Wpływy (Nieskategoryzowane)"). */
+export function isUncategorized(categoryName: string): boolean {
+  return /nieskategoryzowane|uncategor/i.test(categoryName ?? '');
+}
+
+type CategoryKind = 'income' | 'expense';
+
+/** Income vs expense from a signed amount (Spendee renders expenses negative). */
+function amountKind(amount: number): CategoryKind | null {
+  if (amount > 0) return 'income';
+  if (amount < 0) return 'expense';
+  return null;
+}
+
+/** A category's kind, inferred from the sign of its observed amounts. */
+function patternKind(p: Pattern): CategoryKind | null {
+  return amountKind(p.amounts.reduce((sum, a) => sum + a, 0));
+}
+
 export interface LearnStats {
   walletId: string;
   transactions: number;
@@ -98,6 +118,8 @@ export function learnModel(
   for (const tx of transactions) {
     const category = categoryTarget(tx);
     if (!category) continue;
+    // #3: uncategorized buckets are never correct — don't learn them.
+    if (isUncategorized(tx.categoryName)) continue;
     txCount += 1;
     const kE = keyExact(tx.note);
     const kM = keyMerchant(tx.note);
@@ -233,9 +255,16 @@ function evaluate(tx: Transaction, model: ClassifierModel, walletId: string): Sc
     }
   }
 
+  const txKind = amountKind(amount);
   const perCat = new Map<string, { score: number; count: number }>();
   let total = 0;
   for (const p of catCands) {
+    // #4: an income transaction only gets income categories and vice versa
+    // (transfers are exempt — they can be either sign).
+    if (txKind && !p.target.startsWith(TRANSFER_PREFIX)) {
+      const pk = patternKind(p);
+      if (pk && pk !== txKind) continue;
+    }
     const close = p.amounts.length ? Math.max(...p.amounts.map((a) => amountCloseness(amount, a))) : 0;
     const score = p.count + AMOUNT_WEIGHT * close;
     const entry = perCat.get(p.target) ?? { score: 0, count: 0 };

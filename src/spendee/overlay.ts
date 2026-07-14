@@ -45,7 +45,7 @@ let observer: MutationObserver | null = null;
 let abortRequested = false;
 let processingOverlay: HTMLElement | null = null;
 
-type State = 'pending' | 'approved' | 'declined';
+type State = 'pending' | 'approved' | 'declined' | 'dismissed';
 
 function fingerprintOf(tx: Transaction) {
   return { date: tx.date, note: tx.note, amount: tx.amount, indexInGroup: tx.indexInGroup };
@@ -56,6 +56,7 @@ function txKeyFor(tx: Transaction): string {
 function stateOfKey(sugKey: string): State {
   if (approvedKeys.has(sugKey)) return 'approved';
   if (declinedKeys.has(sugKey)) return 'declined';
+  if (dismissedKeys.has(sugKey)) return 'dismissed';
   return 'pending';
 }
 
@@ -106,8 +107,14 @@ function glyphButton(role: string, glyph: string, title: string, style: string):
 const TRASH_SVG =
   '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m1 0v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V7"/></svg>';
 
-function trashButton(style: string): HTMLButtonElement {
-  const b = iconButton('dismiss', 'Dismiss — ignore this suggestion (no retraining)', style);
+function trashButton(active: boolean): HTMLButtonElement {
+  const title = active
+    ? 'Dismissed — ignored, excluded from learning (click to undo)'
+    : 'Dismiss — ignore this suggestion (no retraining, excluded from learning)';
+  const style = active
+    ? 'background:#6b7280;color:#fff;border:1px solid #6b7280;'
+    : 'background:#fff;color:#9ca3af;border:1px solid rgba(107,114,128,0.4);';
+  const b = iconButton('dismiss', title, style);
   b.innerHTML = TRASH_SVG;
   return b;
 }
@@ -131,22 +138,32 @@ const BADGE_BOX = 'margin-top:8px;background:rgba(107,114,128,0.08);padding:4px 
 function pillText(kind: SuggestionKind, value: string, state: State): HTMLElement {
   const pill = document.createElement('span');
   pill.setAttribute(MARK, 'pill');
+  const dim = state === 'dismissed';
   const border = state === 'approved' ? '#24c6a0' : state === 'declined' ? '#ef4444' : 'rgba(107,114,128,0.45)';
-  const bg = state === 'approved' ? 'rgba(36,198,160,0.14)' : state === 'declined' ? 'rgba(239,68,68,0.10)' : '#fff';
-  const col = state === 'approved' ? '#0f9b7d' : state === 'declined' ? '#b91c1c' : '#374151';
-  pill.style.cssText = `display:inline-flex;align-items:center;padding:2px 9px;border-radius:13px;border:1px solid ${border};background:${bg};font-size:11px;font-weight:600;color:${col};white-space:nowrap;${state === 'declined' ? 'text-decoration:line-through;' : ''}`;
+  const bg =
+    state === 'approved'
+      ? 'rgba(36,198,160,0.14)'
+      : state === 'declined'
+        ? 'rgba(239,68,68,0.10)'
+        : dim
+          ? 'rgba(107,114,128,0.12)'
+          : '#fff';
+  const col = state === 'approved' ? '#0f9b7d' : state === 'declined' ? '#b91c1c' : dim ? '#9ca3af' : '#374151';
+  const strike = state === 'declined' || dim;
+  pill.style.cssText = `display:inline-flex;align-items:center;padding:2px 9px;border-radius:13px;border:1px solid ${border};background:${bg};font-size:11px;font-weight:600;color:${col};white-space:nowrap;${strike ? 'text-decoration:line-through;' : ''}`;
   pill.textContent = kind === 'category' ? value : `+ ${value}`;
   pill.title = value;
   return pill;
 }
 
-/** Action buttons for one suggestion — outside the pill. Approve hidden once
- *  declined; Decline hidden once approved; Dismiss always shown. */
+/** Action buttons for one suggestion — outside the pill. Approve/Decline show
+ *  only in their relevant states; a dismissed suggestion collapses to just the
+ *  (filled) trash toggle so it can be un-dismissed. */
 function buttonGroup(state: State): HTMLElement {
   const group = document.createElement('span');
   group.setAttribute(MARK, 'actions');
   group.style.cssText = 'display:inline-flex;align-items:center;gap:4px;';
-  if (state !== 'declined') {
+  if (state === 'pending' || state === 'approved') {
     group.append(
       glyphButton(
         'approve', '✓',
@@ -155,7 +172,7 @@ function buttonGroup(state: State): HTMLElement {
       ),
     );
   }
-  if (state !== 'approved') {
+  if (state === 'pending' || state === 'declined') {
     group.append(
       glyphButton(
         'decline', '✕',
@@ -164,7 +181,7 @@ function buttonGroup(state: State): HTMLElement {
       ),
     );
   }
-  group.append(trashButton('background:#fff;color:#9ca3af;border:1px solid rgba(107,114,128,0.4);'));
+  group.append(trashButton(state === 'dismissed'));
   return group;
 }
 
@@ -210,7 +227,7 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
   const value = suppressedTransfer ? undefined : change?.transfer ? change.transfer.toWallet : change?.category;
   const categoryKey = value ? suggestionKey(txKeyFor(tx), 'category', value) : '';
 
-  if (value && !dismissedKeys.has(categoryKey)) {
+  if (value) {
     const state = stateOfKey(categoryKey);
     badge.dataset.asKind = 'category';
     badge.dataset.asValue = value;
@@ -242,7 +259,7 @@ function makeLabelsBadge(tx: Transaction): HTMLElement | null {
   const outcome = classifyWithModel(tx, model, currentWallet ?? '', settings.categorizationThreshold);
   const change = outcomeToChange(tx, outcome);
   const txKey = txKeyFor(tx);
-  const labels = (change?.labels ?? []).filter((label) => !dismissedKeys.has(suggestionKey(txKey, 'label', label)));
+  const labels = change?.labels ?? [];
   if (labels.length === 0) return null;
   const badge = emptyBadge();
   badge.append(logoImg());
@@ -398,7 +415,7 @@ async function applyAction(tx: Transaction, kind: SuggestionKind, value: string,
 
   if (action === 'approve' && current !== 'approved') approved = upsertSuggestion(approved, s);
   else if (action === 'decline' && current !== 'declined') declined = upsertSuggestion(declined, s);
-  else if (action === 'dismiss') dismissed = [...dismissed, s.key];
+  else if (action === 'dismiss' && current !== 'dismissed') dismissed = [...dismissed, s.key];
 
   await setStore({ ...store, approved, declined, dismissed });
   approvedKeys = new Set(approved.map((i) => i.key));

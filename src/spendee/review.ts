@@ -36,6 +36,11 @@ export function suggestionKey(txKey: string, kind: SuggestionKind, value: string
   return `${txKey}${SEP}${kind}${SEP}${value}`;
 }
 
+/** The owning transaction's key from a suggestion key (part before the first separator). */
+export function txKeyFromSuggestionKey(key: string): string {
+  return key.split(SEP)[0];
+}
+
 /** One-line label for a suggestion pill, e.g. "→ Zakupy" or "+ Paliwo". */
 export function summarizeSuggestion(s: Pick<Suggestion, 'kind' | 'value'>): string {
   return s.kind === 'category' ? `→ ${s.value}` : `+ ${s.value}`;

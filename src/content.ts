@@ -26,7 +26,14 @@ import {
   type ContentResponse,
   type PopupRequest,
 } from './spendee/messages';
-import { changeFromSuggestions, distinctTransactions, groupByTransaction, residualChange, txKeyOf } from './spendee/review';
+import {
+  changeFromSuggestions,
+  distinctTransactions,
+  groupByTransaction,
+  residualChange,
+  txKeyFromSuggestionKey,
+  txKeyOf,
+} from './spendee/review';
 import { getModel, getRules, getStore, saveCatalog, saveModel, setStore } from './spendee/storage';
 
 console.log('[Auto Spendee] Content script loaded on', location.href);
@@ -105,7 +112,11 @@ chrome.runtime.onMessage.addListener(
             beginProcessingOverlay('Learning transactions…');
             try {
               await loadAllRows();
-              const { model, stats } = learnModel(extractTransactions(), walletId, await getModel(), Date.now());
+              const store = await getStore();
+              // #1: never learn from a transaction whose suggestion was dismissed.
+              const dismissedTxKeys = new Set(store.dismissed.map(txKeyFromSuggestionKey));
+              const txns = extractTransactions().filter((t) => !dismissedTxKeys.has(txKeyOf(walletId, t)));
+              const { model, stats } = learnModel(txns, walletId, store.model, Date.now());
               await saveModel(model);
               sendResponse({ type: 'LEARN_RESULT', ok: true, stats });
             } finally {
