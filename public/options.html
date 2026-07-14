@@ -118,6 +118,17 @@
       .config-row.disabled { opacity: 0.45; }
       .config-row.disabled .config-control { pointer-events: none; }
 
+      /* Classifier tester */
+      .check-box { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
+      .check-title { font-weight: 700; font-size: 14px; }
+      .check-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+      .check-row input[type="text"] { flex: 1; min-width: 150px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; }
+      #check-result { margin-top: 12px; }
+      #check-result .verdict { padding: 8px 12px; border-radius: 8px; background: var(--brand-soft); font-weight: 600; margin-bottom: 10px; }
+      #check-result .verdict.dim { background: var(--surface-2); }
+      #check-result .sub { color: var(--muted); font-size: 12.5px; margin-bottom: 8px; }
+      #check-result h4 { font-size: 12px; margin: 12px 0 4px; }
+
       /* Rule form (Rules tab, currently hidden) */
       form.rule { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; padding: 14px; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; }
       form.rule label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); gap: 4px; }
@@ -232,6 +243,18 @@
         <button id="model-export" class="secondary">Export model (JSON)</button>
         <button id="model-import-btn" class="secondary">Import model…</button>
         <input id="model-import" type="file" accept="application/json" hidden />
+      </div>
+
+      <div class="check-box">
+        <div class="check-title">Test the classifier</div>
+        <p class="muted" style="margin-top:0;">Type a transaction name (and optionally an amount) to see how it would be classified — same reasoning as the on-page “?” debug.</p>
+        <div class="check-row">
+          <input type="text" id="check-note" placeholder="Transaction name / note" />
+          <input type="text" id="check-amount" placeholder="Amount (optional, e.g. -49.99)" />
+          <select id="check-wallet"></select>
+          <button id="check-run">Check</button>
+        </div>
+        <div id="check-result"></div>
       </div>
     </section>
 

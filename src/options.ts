@@ -2,9 +2,17 @@
 // (categories, labels, wallets) and manage automation rules.
 
 import type { Rule } from './spendee/classify';
-import { forgetWallet, mergeModels, reinforceModel, type ClassifierModel } from './spendee/learn';
+import {
+  explainClassification,
+  forgetWallet,
+  mergeModels,
+  reinforceModel,
+  type ClassifierModel,
+  type Explanation,
+} from './spendee/learn';
 import { groupByTransaction, makeSuggestion, upsertSuggestion, type Suggestion } from './spendee/review';
 import { defaultSettings, normalizeSettings, type Settings } from './spendee/settings';
+import type { Transaction } from './spendee/types';
 import { clearAllData, getModel, getStore, saveModel, saveRules, saveSettings, setStore } from './spendee/storage';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null;
@@ -119,6 +127,13 @@ function renderModel(model: ClassifierModel): void {
     const w = perWallet.get(p.walletId) ?? { cat: 0, lab: 0 };
     w.lab += 1;
     perWallet.set(p.walletId, w);
+  }
+  const walletSel = $<HTMLSelectElement>('check-wallet');
+  if (walletSel) {
+    const ids = [...perWallet.keys()];
+    walletSel.innerHTML = ids.length
+      ? ids.map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(walletNames.get(id) ?? id)}</option>`).join('')
+      : '<option value="">(no learned wallets)</option>';
   }
   if (perWallet.size === 0) {
     el.innerHTML = '<p class="empty">Model is empty. Learn from a Spendee screen to build it.</p>';
@@ -377,6 +392,73 @@ function initDangerZone(): void {
   });
 }
 
+// ── Classifier tester (Model tab) ──
+const num = (n: number): string => (Math.round(n * 100) / 100).toString();
+
+function renderCheckResult(x: Explanation): string {
+  const verdict =
+    x.stage === 'none'
+      ? 'No matching precedent (novel) → none'
+      : x.uncertain
+        ? `Uncertain → none (confidence ${pct(x.confidence)} < threshold ${pct(x.threshold)})`
+        : `Proposed: ${escapeHtml(x.winner ?? '')} (confidence ${pct(x.confidence)} ≥ ${pct(x.threshold)})`;
+  const dim = x.uncertain || x.stage === 'none';
+  const matched = x.matched.length
+    ? x.matched
+        .map((m) => {
+          const name = m.excluded ? `<s>${escapeHtml(m.target)}</s>` : escapeHtml(m.target);
+          const src = m.excluded ? 'wrong type' : escapeHtml(m.walletId.slice(0, 8));
+          return `<tr${m.excluded ? ' style="opacity:.55"' : ''}><td>${name}</td><td style="text-align:right">${m.count}</td><td style="text-align:right">${pct(m.closeness)}</td><td style="text-align:right">${num(m.contribution)}</td><td class="muted">${src}</td></tr>`;
+        })
+        .join('')
+    : '<tr><td colspan="5" class="muted">no matching patterns</td></tr>';
+  const scores = x.categoryScores.length
+    ? x.categoryScores
+        .map((s) => `<tr><td>${escapeHtml(s.target)}</td><td style="text-align:right">${num(s.score)}</td><td style="text-align:right">${pct(s.share)}</td></tr>`)
+        .join('')
+    : '<tr><td colspan="3" class="muted">—</td></tr>';
+  const labels = x.labels.length
+    ? x.labels
+        .map(
+          (l) =>
+            `<tr><td>${escapeHtml(l.label)}</td><td style="text-align:right">${l.count}/${x.keyCount}</td><td style="text-align:right">${pct(l.fraction)}</td><td>${l.proposed ? '✓' : '·'}</td></tr>`,
+        )
+        .join('')
+    : '<tr><td colspan="4" class="muted">no labels for this key</td></tr>';
+  return `
+    <div class="verdict${dim ? ' dim' : ''}">${escapeHtml(verdict)}</div>
+    <div class="sub">Stage: <b>${escapeHtml(x.stage)}</b> · ${x.keyCount} training tx on this key · keyExact: ${escapeHtml(x.keyExact) || '∅'} · keyMerchant: ${escapeHtml(x.keyMerchant) || '∅'}</div>
+    <h4>Matched patterns (evidence)</h4>
+    <table><thead><tr><th>Category</th><th style="text-align:right">Count</th><th style="text-align:right">Amt fit</th><th style="text-align:right">Score</th><th>Wallet</th></tr></thead><tbody>${matched}</tbody></table>
+    <h4>Category scores</h4>
+    <table><thead><tr><th>Category</th><th style="text-align:right">Score</th><th style="text-align:right">Share</th></tr></thead><tbody>${scores}</tbody></table>
+    <h4>Labels</h4>
+    <table><thead><tr><th>Label</th><th style="text-align:right">Seen</th><th style="text-align:right">Fraction</th><th>Set</th></tr></thead><tbody>${labels}</tbody></table>`;
+}
+
+function initModelCheck(): void {
+  const run = async () => {
+    const note = ($<HTMLInputElement>('check-note')?.value ?? '').trim();
+    const amount = ($<HTMLInputElement>('check-amount')?.value ?? '').trim();
+    const walletId = $<HTMLSelectElement>('check-wallet')?.value ?? '';
+    const out = $('check-result');
+    if (!out) return;
+    if (!note) {
+      out.innerHTML = '<p class="muted">Enter a transaction name first.</p>';
+      return;
+    }
+    const tx: Transaction = { date: '', note, amount, indexInGroup: 0, categoryId: '', categoryName: '', labels: [] };
+    const x = explainClassification(tx, await getModel(), walletId, settings.categorizationThreshold);
+    out.innerHTML = renderCheckResult(x);
+  };
+  $('check-run')?.addEventListener('click', () => void run());
+  for (const id of ['check-note', 'check-amount']) {
+    $(id)?.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'Enter') void run();
+    });
+  }
+}
+
 // ── Configuration ──
 const pct = (v: number): string => `${Math.round(v * 100)}%`;
 
@@ -439,4 +521,5 @@ initRuleActions();
 initModelActions();
 initRetraining();
 initDangerZone();
+initModelCheck();
 void load();
