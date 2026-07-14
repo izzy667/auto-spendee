@@ -118,6 +118,20 @@
       .config-row.disabled { opacity: 0.45; }
       .config-row.disabled .config-control { pointer-events: none; }
 
+      /* Model list selection + pattern browser */
+      tbody tr[data-select] { cursor: pointer; }
+      tbody tr.sel { background: var(--brand-soft); }
+      #model-patterns { margin-top: 16px; }
+      .pat-head { display: flex; align-items: center; gap: 10px; margin: 6px 0 8px; }
+      .pat-head h4 { font-size: 13px; margin: 0; }
+      #model-patterns input.filter { flex: 1; max-width: 260px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; }
+      .pat-scroll { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
+      .pat-scroll table th { position: sticky; top: 0; background: var(--surface); }
+      .pat-scroll td, .pat-scroll th { padding: 6px 10px; }
+      .kind-tag { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; }
+      .kind-tag.expense { background: rgba(229,72,77,0.14); color: var(--danger); }
+      .kind-tag.income { background: rgba(36,198,160,0.16); color: var(--brand-strong); }
+
       /* Classifier tester */
       .check-box { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
       .check-title { font-weight: 700; font-size: 14px; }
@@ -245,13 +259,17 @@
         <input id="model-import" type="file" accept="application/json" hidden />
       </div>
 
+      <div id="model-patterns"></div>
+
       <div class="check-box">
         <div class="check-title">Test the classifier</div>
-        <p class="muted" style="margin-top:0;">Type a transaction name (and optionally an amount) to see how it would be classified — same reasoning as the on-page “?” debug.</p>
+        <p class="muted" style="margin-top:0;">
+          Type a transaction <b>note</b> exactly as it appears in Spendee (and optionally an amount) — the classifier keys on the full note. Same reasoning as the on-page “?” debug, with the full wallet-first → global hierarchy.
+          Testing as <b id="check-wallet-label">—</b> (click a wallet in the list above to change).
+        </p>
         <div class="check-row">
-          <input type="text" id="check-note" placeholder="Transaction name / note" />
+          <input type="text" id="check-note" placeholder="Transaction note (full text)" />
           <input type="text" id="check-amount" placeholder="Amount (optional, e.g. -49.99)" />
-          <select id="check-wallet"></select>
           <button id="check-run">Check</button>
         </div>
         <div id="check-result"></div>

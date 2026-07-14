@@ -114,7 +114,11 @@ function renderRules(rules: Rule[]): void {
 }
 
 // ── Model (learned classifier) ──
+let currentModel: ClassifierModel | null = null;
+let selectedWallet: string | null = null;
+
 function renderModel(model: ClassifierModel): void {
+  currentModel = model;
   const el = $('model-stats');
   if (!el) return;
   const perWallet = new Map<string, { cat: number; lab: number }>();
@@ -128,30 +132,69 @@ function renderModel(model: ClassifierModel): void {
     w.lab += 1;
     perWallet.set(p.walletId, w);
   }
-  const walletSel = $<HTMLSelectElement>('check-wallet');
-  if (walletSel) {
-    const ids = [...perWallet.keys()];
-    walletSel.innerHTML = ids.length
-      ? ids.map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(walletNames.get(id) ?? id)}</option>`).join('')
-      : '<option value="">(no learned wallets)</option>';
-  }
+  const walletIds = [...perWallet.keys()];
+  // Default the selected wallet (used for pattern browsing + as the test context)
+  // to the first, and keep it valid across model changes.
+  if (!selectedWallet || !walletIds.includes(selectedWallet)) selectedWallet = walletIds[0] ?? null;
+
   if (perWallet.size === 0) {
     el.innerHTML = '<p class="empty">Model is empty. Learn from a Spendee screen to build it.</p>';
+  } else {
+    const wallets = [...perWallet.entries()]
+      .map(([id, w]) => {
+        const name = walletNames.get(id) ?? id;
+        return `<tr data-select="${escapeHtml(id)}" class="${id === selectedWallet ? 'sel' : ''}">
+          <td title="${escapeHtml(id)}">${escapeHtml(name)}</td>
+          <td>${w.cat}</td>
+          <td>${w.lab}</td>
+          <td style="text-align:right"><button class="secondary" data-forget="${escapeHtml(id)}">Delete</button></td>
+        </tr>`;
+      })
+      .join('');
+    el.innerHTML = `<p class="muted">Learned ${model.learnedAt ? new Date(model.learnedAt).toLocaleString() : 'never'} · ${model.categoryPatterns.length} category + ${model.labelPatterns.length} label patterns. <span class="muted">Click a wallet to browse its patterns / set it as the test context.</span></p>
+      <table><thead><tr><th>Wallet</th><th>Category patterns</th><th>Label patterns</th><th></th></tr></thead><tbody>${wallets}</tbody></table>`;
+  }
+  renderPatterns();
+  updateCheckLabel();
+}
+
+function updateCheckLabel(): void {
+  const lbl = $('check-wallet-label');
+  if (lbl) lbl.textContent = selectedWallet ? (walletNames.get(selectedWallet) ?? selectedWallet) : '—';
+}
+
+/** Browse the selected wallet's learned patterns (category + label). */
+function renderPatterns(): void {
+  const el = $('model-patterns');
+  if (!el) return;
+  if (!selectedWallet || !currentModel) {
+    el.innerHTML = '';
     return;
   }
-  const wallets = [...perWallet.entries()]
-    .map(([id, w]) => {
-      const name = walletNames.get(id) ?? id;
-      return `<tr>
-        <td title="${escapeHtml(id)}">${escapeHtml(name)}</td>
-        <td>${w.cat}</td>
-        <td>${w.lab}</td>
-        <td style="text-align:right"><button class="secondary" data-forget="${escapeHtml(id)}">Delete</button></td>
-      </tr>`;
-    })
+  const wid = selectedWallet;
+  const name = walletNames.get(wid) ?? wid;
+  const row = (target: string, keyExact: string, count: number, amounts: number[]) => {
+    const sum = amounts.reduce((a, b) => a + b, 0);
+    const kind = sum > 0 ? 'income' : sum < 0 ? 'expense' : '';
+    const tag = kind ? ` <span class="kind-tag ${kind}">${kind}</span>` : '';
+    const search = escapeHtml(`${keyExact} ${target}`.toLowerCase());
+    return `<tr data-search="${search}"><td>${escapeHtml(target)}${tag}</td><td class="muted">${escapeHtml(keyExact)}</td><td style="text-align:right">${count}</td></tr>`;
+  };
+  const cats = currentModel.categoryPatterns
+    .filter((p) => p.walletId === wid)
+    .sort((a, b) => b.count - a.count)
+    .map((p) => row(p.target, p.keyExact, p.count, p.amounts))
     .join('');
-  el.innerHTML = `<p class="muted">Learned ${model.learnedAt ? new Date(model.learnedAt).toLocaleString() : 'never'} · ${model.categoryPatterns.length} category + ${model.labelPatterns.length} label patterns.</p>
-    <table><thead><tr><th>Wallet</th><th>Category patterns</th><th>Label patterns</th><th></th></tr></thead><tbody>${wallets}</tbody></table>`;
+  const labs = currentModel.labelPatterns
+    .filter((p) => p.walletId === wid)
+    .sort((a, b) => b.count - a.count)
+    .map((p) => row(p.target, p.keyExact, p.count, p.amounts))
+    .join('');
+  el.innerHTML = `
+    <div class="pat-head"><h4>Patterns — ${escapeHtml(name)}</h4><input class="filter" placeholder="Filter by note key or category…" /></div>
+    <div class="pat-scroll"><table><thead><tr><th>Category</th><th>Note key (keyExact)</th><th style="text-align:right">Count</th></tr></thead><tbody>${cats || '<tr><td colspan="3" class="muted">no category patterns</td></tr>'}</tbody></table></div>
+    <h4 style="font-size:12px;margin:14px 0 4px;">Label patterns</h4>
+    <div class="pat-scroll"><table><thead><tr><th>Label</th><th>Note key (keyExact)</th><th style="text-align:right">Count</th></tr></thead><tbody>${labs || '<tr><td colspan="3" class="muted">no label patterns</td></tr>'}</tbody></table></div>`;
 }
 
 function download(filename: string, text: string): void {
@@ -440,15 +483,20 @@ function initModelCheck(): void {
   const run = async () => {
     const note = ($<HTMLInputElement>('check-note')?.value ?? '').trim();
     const amount = ($<HTMLInputElement>('check-amount')?.value ?? '').trim();
-    const walletId = $<HTMLSelectElement>('check-wallet')?.value ?? '';
+    const walletId = selectedWallet ?? ''; // wallet context = the selected model; full wallet-first → global hierarchy
     const out = $('check-result');
     if (!out) return;
     if (!note) {
-      out.innerHTML = '<p class="muted">Enter a transaction name first.</p>';
+      out.innerHTML = '<p class="muted">Enter a transaction note first.</p>';
+      return;
+    }
+    const model = await getModel();
+    if (model.categoryPatterns.length === 0 && model.labelPatterns.length === 0) {
+      out.innerHTML = '<p class="muted">Model is empty — use “Learn transactions” in the popup first.</p>';
       return;
     }
     const tx: Transaction = { date: '', note, amount, indexInGroup: 0, categoryId: '', categoryName: '', labels: [] };
-    const x = explainClassification(tx, await getModel(), walletId, settings.categorizationThreshold);
+    const x = explainClassification(tx, model, walletId, settings.categorizationThreshold);
     out.innerHTML = renderCheckResult(x);
   };
   $('check-run')?.addEventListener('click', () => void run());
@@ -457,6 +505,27 @@ function initModelCheck(): void {
       if ((e as KeyboardEvent).key === 'Enter') void run();
     });
   }
+}
+
+function initModelBrowse(): void {
+  // Select a wallet's model: browse its patterns + use it as the test context.
+  $('model-stats')?.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest('button[data-forget]')) return; // delete is handled separately
+    const row = t.closest('tr[data-select]') as HTMLElement | null;
+    if (!row || !currentModel) return;
+    selectedWallet = row.dataset.select ?? null;
+    renderModel(currentModel);
+  });
+  // Live filter of the pattern list (toggle row visibility — no re-render).
+  $('model-patterns')?.addEventListener('input', (e) => {
+    const inp = e.target as HTMLElement;
+    if (!inp.classList.contains('filter')) return;
+    const term = (inp as HTMLInputElement).value.toLowerCase().trim();
+    document.querySelectorAll<HTMLElement>('#model-patterns tr[data-search]').forEach((r) => {
+      r.style.display = !term || (r.dataset.search ?? '').includes(term) ? '' : 'none';
+    });
+  });
 }
 
 // ── Configuration ──
@@ -522,4 +591,5 @@ initModelActions();
 initRetraining();
 initDangerZone();
 initModelCheck();
+initModelBrowse();
 void load();
