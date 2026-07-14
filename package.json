@@ -1,6 +1,6 @@
 {
   "name": "auto-spendee",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Chrome extension that auto-updates transaction categories and labels in the Spendee web dashboard.",
   "private": true,
   "type": "module",
