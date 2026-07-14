@@ -260,7 +260,12 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
       text.title = dismissed
         ? 'Excluded from learning (click the trash to undo)'
         : 'No confident suggestion — trash to exclude from learning';
-      if (dismissed) text.style.textDecoration = 'line-through';
+      if (dismissed) {
+        text.style.textDecoration = 'line-through';
+      } else {
+        text.style.color = '#a16207'; // dark yellow — draws the eye to unclassified rows
+        text.style.fontWeight = '700';
+      }
       head.append(text, trashButton(dismissed), debugButton());
     }
     badge.append(head);

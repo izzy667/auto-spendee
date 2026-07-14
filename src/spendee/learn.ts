@@ -193,12 +193,17 @@ export function reinforceModel(
 
 type StageFilter = (p: Pattern) => boolean;
 
-/** Wallet-first then cross-wallet, exact-key first then merchant-key. */
+/**
+ * Precision first, wallet first within each precision tier: an EXACT match wins
+ * over a fuzzy MERCHANT match, and the current wallet wins over other wallets.
+ * So a 100% (exact) match learned on another wallet still applies here, and only
+ * a broad merchant match on *this* wallet is beaten by it.
+ */
 function stages(walletId: string, kE: string, kM: string): { name: string; filter: StageFilter }[] {
   return [
     { name: 'wallet-exact', filter: (p) => p.walletId === walletId && p.keyExact === kE },
-    { name: 'wallet-merchant', filter: (p) => p.walletId === walletId && p.keyMerchant === kM },
     { name: 'global-exact', filter: (p) => p.keyExact === kE },
+    { name: 'wallet-merchant', filter: (p) => p.walletId === walletId && p.keyMerchant === kM },
     { name: 'global-merchant', filter: (p) => p.keyMerchant === kM },
   ];
 }
