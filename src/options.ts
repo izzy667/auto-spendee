@@ -41,8 +41,16 @@ function renderCatalog(catalog: Awaited<ReturnType<typeof getStore>>['catalog'])
 
   const cats = $('categories');
   if (cats) {
+    type Cat = (typeof catalog.categories)[number];
+    const chip = (c: Cat) => `<span class="chip">${escapeHtml(c.name)} <small>${escapeHtml(c.id)}</small></span>`;
+    const group = (title: string, items: Cat[]) =>
+      items.length
+        ? `<div class="cat-group"><div class="cat-group-title">${title} <span class="count">${items.length}</span></div><div class="chips">${items.map(chip).join('')}</div></div>`
+        : '';
     cats.innerHTML = catalog.categories.length
-      ? catalog.categories.map((c) => `<span class="chip">${escapeHtml(c.name)} <small>${escapeHtml(c.id)}</small></span>`).join('')
+      ? group('Expenses', catalog.categories.filter((c) => c.kind === 'expense')) +
+        group('Income', catalog.categories.filter((c) => c.kind === 'income')) +
+        group('Type not yet learned', catalog.categories.filter((c) => !c.kind))
       : '<p class="empty">No categories learned yet.</p>';
   }
   $('cat-count')!.textContent = String(catalog.categories.length);

@@ -6,12 +6,19 @@
 // it appears on any transaction.
 
 import { normalize } from './dom';
+import { parseAmount } from './features';
 import type { Transaction } from './types';
+
+/** Whether a category holds expenses or income — inferred from the sign of the
+ *  amounts it was observed with (Spendee splits categories into these two types). */
+export type CategoryKind = 'income' | 'expense';
 
 export interface CategoryInfo {
   /** Category id from the icon src, e.g. "cat_41". */
   id: string;
   name: string;
+  /** Expense/income type, learned from observed amounts (undefined until seen). */
+  kind?: CategoryKind;
 }
 
 export interface LabelInfo {
@@ -64,17 +71,24 @@ export function mergeCatalog(
     const id = normalize(tx.categoryId);
     const name = normalize(tx.categoryName);
     if (!id) continue;
+    const amount = parseAmount(tx.amount);
+    const kind: CategoryKind | undefined = amount > 0 ? 'income' : amount < 0 ? 'expense' : undefined;
     const existing = catById.get(id);
     if (!existing) {
-      const info = { id, name };
+      const info: CategoryInfo = { id, name, ...(kind ? { kind } : {}) };
       catById.set(id, info);
       categories.push(info);
       added.categories.push(info);
-    } else if (name && existing.name !== name) {
-      // Category was renamed — update in place (immutably).
-      const idx = categories.indexOf(existing);
-      categories[idx] = { id, name };
-      catById.set(id, categories[idx]);
+    } else {
+      // Rename in place and/or fill in the kind the first time we can determine it.
+      const nextName = name && existing.name !== name ? name : existing.name;
+      const nextKind = existing.kind ?? kind;
+      if (nextName !== existing.name || nextKind !== existing.kind) {
+        const idx = categories.indexOf(existing);
+        const info: CategoryInfo = { id, name: nextName, ...(nextKind ? { kind: nextKind } : {}) };
+        categories[idx] = info;
+        catById.set(id, info);
+      }
     }
   }
 
