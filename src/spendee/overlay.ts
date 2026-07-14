@@ -256,7 +256,7 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
       badge.dataset.asKind = 'category';
       badge.dataset.asValue = '';
       badge.dataset.asTransfer = '';
-      text.textContent = dismissed ? 'ignored' : 'unknown';
+      text.textContent = dismissed ? 'ignored' : 'none';
       text.title = dismissed
         ? 'Excluded from learning (click the trash to undo)'
         : 'No confident suggestion — trash to exclude from learning';
