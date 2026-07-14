@@ -242,13 +242,27 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
     if (suppressedTransfer) {
       text.textContent = 'transfer (off)';
       text.title = 'Transfer categorization is disabled in Configuration';
-      head.append(text);
-    } else if (!value) {
-      text.textContent = outcome.category !== undefined ? 'matches' : 'unknown';
-      text.title = outcome.category !== undefined ? 'Classifier agrees with the current category' : 'No confident suggestion';
-      head.append(text);
+      head.append(text, debugButton());
+    } else if (outcome.category !== undefined) {
+      // Classifier agrees with the current category — a good training example.
+      text.textContent = 'matches';
+      text.title = 'Classifier agrees with the current category';
+      head.append(text, debugButton());
+    } else {
+      // Unknown: no suggestion. Offer a transaction-level dismiss so the user can
+      // exclude this transaction from learning (keyed on the tx, empty value).
+      const dismissKey = suggestionKey(txKeyFor(tx), 'category', '');
+      const dismissed = stateOfKey(dismissKey) === 'dismissed';
+      badge.dataset.asKind = 'category';
+      badge.dataset.asValue = '';
+      badge.dataset.asTransfer = '';
+      text.textContent = dismissed ? 'ignored' : 'unknown';
+      text.title = dismissed
+        ? 'Excluded from learning (click the trash to undo)'
+        : 'No confident suggestion — trash to exclude from learning';
+      if (dismissed) text.style.textDecoration = 'line-through';
+      head.append(text, trashButton(dismissed), debugButton());
     }
-    head.append(debugButton());
     badge.append(head);
   }
   return badge;
