@@ -4,8 +4,8 @@
 import type { Rule } from './spendee/classify';
 import { mergeModels, reinforceModel, type ClassifierModel } from './spendee/learn';
 import { groupByTransaction, makeSuggestion, upsertSuggestion, type Suggestion } from './spendee/review';
-import { getModel, getStore, saveModel, saveRules, setStore } from './spendee/storage';
-import { sendToSpendee } from './ui/spendee-tab';
+import { defaultSettings, normalizeSettings, type Settings } from './spendee/settings';
+import { clearAllData, getModel, getStore, saveModel, saveRules, saveSettings, setStore } from './spendee/storage';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null;
 
@@ -36,7 +36,7 @@ function renderCatalog(catalog: Awaited<ReturnType<typeof getStore>>['catalog'])
   if (updated) {
     updated.textContent = catalog.updatedAt
       ? `Catalog updated ${new Date(catalog.updatedAt).toLocaleString()}`
-      : 'Catalog never refreshed — open Spendee and click “Refresh from Spendee”.';
+      : 'Catalog never refreshed — open Spendee and click “Refresh categories” in the popup.';
   }
 
   const cats = $('categories');
@@ -132,38 +132,7 @@ function download(filename: string, text: string): void {
   URL.revokeObjectURL(url);
 }
 
-function confidencePct(c: number): string {
-  return `${Math.round(c * 100)}%`;
-}
-
-function renderPredictions(predictions: Awaited<ReturnType<typeof classifyScreen>>): void {
-  const el = $('model-predictions');
-  if (!el || !predictions) return;
-  const proposed = predictions.filter((p) => p.change && !p.outcome.uncertain);
-  const uncertain = predictions.filter((p) => p.outcome.uncertain);
-  const row = (p: (typeof predictions)[number]) => {
-    const target = p.change?.transfer ? `Transfer → ${p.change.transfer.toWallet}` : p.outcome.category ?? '—';
-    const labels = p.outcome.labels.length ? ` +[${p.outcome.labels.join(', ')}]` : '';
-    return `<tr><td class="note" title="${escapeHtml(p.transaction.note)}">${escapeHtml(p.transaction.note)}</td>
-      <td>${escapeHtml(p.transaction.categoryName)}</td>
-      <td>${escapeHtml(target + labels)}</td>
-      <td>${confidencePct(p.outcome.confidence)}</td></tr>`;
-  };
-  el.innerHTML = `
-    <h2>Proposed <span class="count">${proposed.length}</span></h2>
-    ${proposed.length ? `<table><thead><tr><th>Note</th><th>Current</th><th>Proposed</th><th>Conf.</th></tr></thead><tbody>${proposed.map(row).join('')}</tbody></table>` : '<p class="empty">Nothing confidently proposed.</p>'}
-    <h2>Uncertain — needs your review <span class="count">${uncertain.length}</span></h2>
-    ${uncertain.length ? `<table><thead><tr><th>Note</th><th>Current</th><th>Top candidates</th><th>Conf.</th></tr></thead><tbody>${uncertain.map((p) => `<tr><td class="note" title="${escapeHtml(p.transaction.note)}">${escapeHtml(p.transaction.note)}</td><td>${escapeHtml(p.transaction.categoryName)}</td><td>${escapeHtml(p.outcome.alternatives.map((a) => a.target).join(' / '))}</td><td>${confidencePct(p.outcome.confidence)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">No uncertain transactions.</p>'}`;
-}
-
-async function classifyScreen() {
-  const response = await sendToSpendee({ type: 'CLASSIFY' });
-  if (response.type === 'CLASSIFY_RESULT') return response.predictions;
-  if (response.type === 'ERROR') setStatus(`Error: ${response.message}`);
-  return null;
-}
-
-// ── Retraining (declined suggestions, grouped per transaction) ──
+// ── Tuning (declined suggestions, grouped per transaction) ──
 const selectStyle = 'padding:4px 6px;border:1px solid var(--border);border-radius:6px;background:transparent;color:inherit;max-width:160px;';
 
 function renderDeclined(items: Suggestion[]): void {
@@ -267,6 +236,7 @@ function activateTab(name: string): void {
 // ── State ──
 let rules: Rule[] = [];
 let declined: Suggestion[] = [];
+let settings: Settings = defaultSettings();
 let availableCategories: string[] = [];
 let availableLabels: string[] = [];
 let walletNames = new Map<string, string>();
@@ -277,6 +247,7 @@ async function load(): Promise<void> {
   const store = await getStore();
   rules = store.rules;
   declined = store.declined;
+  settings = store.settings;
   walletNames = new Map(store.catalog.wallets.map((w) => [w.id, w.name]));
   availableCategories = [
     ...new Set([
@@ -287,32 +258,12 @@ async function load(): Promise<void> {
   availableLabels = [
     ...new Set([...store.catalog.labels.map((l) => l.name), ...store.model.labelPatterns.map((p) => p.target)]),
   ].sort((a, b) => a.localeCompare(b));
+  renderConfig(settings);
   renderCatalog(store.catalog);
   renderRules(rules);
   renderModel(store.model);
   renderDeclined(declined);
-  if (location.hash === '#retraining') activateTab('retraining');
-}
-
-async function refreshFromSpendee(): Promise<void> {
-  setStatus('Refreshing from Spendee…');
-  try {
-    const response = await sendToSpendee({ type: 'REFRESH_CATALOG' });
-    if (response.type === 'CATALOG_RESULT') {
-      renderCatalog(response.catalog);
-      const a = response.added;
-      const parts = [
-        a.categories.length ? `${a.categories.length} categories` : '',
-        a.labels.length ? `${a.labels.length} labels` : '',
-        a.wallets.length ? `${a.wallets.length} wallets` : '',
-      ].filter(Boolean);
-      setStatus(parts.length ? `Learned new: ${parts.join(', ')}.` : 'Catalog up to date — nothing new.');
-    } else if (response.type === 'ERROR') {
-      setStatus(`Error: ${response.message}`);
-    }
-  } catch (error) {
-    setStatus(error instanceof Error ? error.message : String(error));
-  }
+  if (location.hash === '#tuning') activateTab('tuning');
 }
 
 function initRuleForm(): void {
@@ -387,30 +338,77 @@ function initModelActions(): void {
       setStatus(`Import failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   });
-  $('model-classify')?.addEventListener('click', async () => {
-    setStatus('Classifying current Spendee screen… (loading the full list can take a few seconds)');
-    try {
-      const predictions = await classifyScreen();
-      if (!predictions) return; // classifyScreen already reported an ERROR response
-      renderPredictions(predictions);
-      const proposed = predictions.filter((p) => p.change && !p.outcome.uncertain).length;
-      const uncertain = predictions.filter((p) => p.outcome.uncertain).length;
-      setStatus(
-        `Classified ${predictions.length} transaction(s): ${proposed} proposed, ${uncertain} uncertain.` +
-          (proposed + uncertain === 0 ? ' Nothing to change — this screen may already be classified, or has no learned precedent.' : ''),
-      );
-    } catch (error) {
-      setStatus(
-        `Cannot reach a Spendee transactions tab. Open app.spendee.com, reload that page (extension reloads don't update already-open tabs), then retry. [${error instanceof Error ? error.message : String(error)}]`,
-      );
-    }
+}
+
+function initDangerZone(): void {
+  $('delete-all')?.addEventListener('click', async () => {
+    if (!confirm('Delete ALL Auto Spendee data (model, catalog, rules, queues)? This cannot be undone.')) return;
+    await clearAllData();
+    await load();
+    setStatus('All extension data deleted.');
   });
 }
 
+// ── Configuration ──
+const pct = (v: number): string => `${Math.round(v * 100)}%`;
+
+function renderConfig(s: Settings): void {
+  const catT = $<HTMLInputElement>('cfg-cat-threshold');
+  if (catT) catT.value = String(Math.round(s.categorizationThreshold * 100));
+  $('cfg-cat-threshold-val')!.textContent = pct(s.categorizationThreshold);
+
+  const autoT = $<HTMLInputElement>('cfg-auto-threshold');
+  if (autoT) {
+    autoT.value = String(Math.round(s.autoApproveThreshold * 100));
+    autoT.disabled = !s.autoApprove; // read-only unless auto approve is on
+  }
+  $('cfg-auto-threshold-val')!.textContent = pct(s.autoApproveThreshold);
+  $('cfg-auto-threshold-row')?.classList.toggle('disabled', !s.autoApprove);
+
+  const auto = $<HTMLInputElement>('cfg-auto-approve');
+  if (auto) auto.checked = s.autoApprove;
+  $('cfg-auto-approve-state')!.textContent = s.autoApprove ? 'Enabled' : 'Disabled';
+
+  const transfer = $<HTMLInputElement>('cfg-transfer');
+  if (transfer) transfer.checked = s.transferCategorization;
+  $('cfg-transfer-state')!.textContent = s.transferCategorization ? 'Enabled' : 'Disabled';
+}
+
+async function updateSettings(patch: Partial<Settings>): Promise<void> {
+  settings = normalizeSettings({ ...settings, ...patch });
+  await saveSettings(settings);
+  renderConfig(settings);
+  setStatus('Configuration saved.');
+}
+
+function initConfig(): void {
+  // Sliders: update the label live while dragging, persist on release.
+  const liveLabel = (id: string, valId: string) =>
+    $(id)?.addEventListener('input', (e) => {
+      $(valId)!.textContent = pct(Number((e.target as HTMLInputElement).value) / 100);
+    });
+  liveLabel('cfg-cat-threshold', 'cfg-cat-threshold-val');
+  liveLabel('cfg-auto-threshold', 'cfg-auto-threshold-val');
+
+  $('cfg-cat-threshold')?.addEventListener('change', (e) =>
+    void updateSettings({ categorizationThreshold: Number((e.target as HTMLInputElement).value) / 100 }),
+  );
+  $('cfg-auto-threshold')?.addEventListener('change', (e) =>
+    void updateSettings({ autoApproveThreshold: Number((e.target as HTMLInputElement).value) / 100 }),
+  );
+  $('cfg-auto-approve')?.addEventListener('change', (e) =>
+    void updateSettings({ autoApprove: (e.target as HTMLInputElement).checked }),
+  );
+  $('cfg-transfer')?.addEventListener('change', (e) =>
+    void updateSettings({ transferCategorization: (e.target as HTMLInputElement).checked }),
+  );
+}
+
 initTabs();
+initConfig();
 initRuleForm();
 initRuleActions();
 initModelActions();
 initRetraining();
-$('refresh')?.addEventListener('click', refreshFromSpendee);
+initDangerZone();
 void load();

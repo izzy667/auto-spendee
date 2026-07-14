@@ -1,0 +1,44 @@
+// User-configurable behaviour, persisted in the store and surfaced on the
+// options page's Configuration tab. Kept small and serialisable.
+
+export interface Settings {
+  /**
+   * Minimum classifier confidence (0.4–1.0) for a category to be *proposed* at
+   * all. Below it the transaction is left as "uncertain" (no suggestion). This
+   * is the single most important knob — it decides what the classifier offers.
+   */
+  categorizationThreshold: number;
+  /** Auto-approve confident category suggestions during scanning (queue only —
+   *  changes are still applied only when the user runs "Process approved"). */
+  autoApprove: boolean;
+  /** Confidence (0.6–1.0) at/above which a category suggestion is auto-approved. */
+  autoApproveThreshold: number;
+  /** When off, transfer suggestions are never proposed nor processed. */
+  transferCategorization: boolean;
+}
+
+export function defaultSettings(): Settings {
+  return {
+    categorizationThreshold: 0.65,
+    autoApprove: false,
+    autoApproveThreshold: 0.97,
+    transferCategorization: true,
+  };
+}
+
+/** Clamp a 0–1 threshold into the supported [0.4, 1.0] range. */
+export function clampThreshold(value: number): number {
+  if (!Number.isFinite(value)) return 0.65;
+  return Math.min(1, Math.max(0.4, value));
+}
+
+/** Fill any missing fields from defaults (forward-compatible load). */
+export function normalizeSettings(raw: Partial<Settings> | undefined): Settings {
+  const d = defaultSettings();
+  return {
+    categorizationThreshold: clampThreshold(raw?.categorizationThreshold ?? d.categorizationThreshold),
+    autoApprove: raw?.autoApprove ?? d.autoApprove,
+    autoApproveThreshold: clampThreshold(raw?.autoApproveThreshold ?? d.autoApproveThreshold),
+    transferCategorization: raw?.transferCategorization ?? d.transferCategorization,
+  };
+}

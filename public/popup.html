@@ -10,6 +10,7 @@
         --accent: #24c6a0;
         --muted: #6b7280;
         --border: #e5e7eb;
+        --danger: #b91c1c;
       }
       * { box-sizing: border-box; }
       body {
@@ -21,24 +22,29 @@
       }
       header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
       h1 { margin: 0; font-size: 15px; }
-      .status { color: var(--muted); margin: 0 0 10px; }
+      .status { color: var(--muted); margin: 0 0 6px; }
       .status .value { color: var(--accent); font-weight: 600; }
-      .toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+      .counts { color: var(--muted); margin: 2px 0 4px; }
+      .counts b { color: inherit; }
       button {
         padding: 7px 12px; border: 0; border-radius: 8px; background: var(--accent);
         color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
       }
       button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
-      button:hover { filter: brightness(0.95); }
+      button.danger { background: transparent; color: var(--danger); border: 1px solid rgba(185, 28, 28, 0.45); }
+      button:hover { filter: brightness(0.96); }
       button:disabled { opacity: 0.5; cursor: default; }
-      .catalog { display: flex; gap: 12px; margin: 4px 0 10px; color: var(--muted); }
-      .catalog b { color: inherit; }
-      table { width: 100%; border-collapse: collapse; margin-top: 6px; }
-      th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
-      th { color: var(--muted); font-weight: 600; }
-      td.amount { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-      td.note { color: var(--muted); max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .empty { color: var(--muted); margin-top: 10px; }
+      /* Section headings with a trailing rule. */
+      .section-title {
+        display: flex; align-items: center; gap: 10px; margin: 16px 0 8px;
+        color: var(--muted); font-size: 11px; font-weight: 700;
+        text-transform: uppercase; letter-spacing: 0.04em;
+      }
+      .section-title::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+      /* The one primary action stands out: full width and larger. */
+      button.primary { width: 100%; padding: 11px 12px; font-size: 14px; }
+      .toolbar { display: flex; gap: 6px; flex-wrap: wrap; }
+      .row-split { display: flex; justify-content: space-between; gap: 6px; margin-top: 8px; }
     </style>
   </head>
   <body>
@@ -47,27 +53,33 @@
       <button class="secondary" id="settings">Settings</button>
     </header>
     <p class="status">Status: <span class="value" id="status">…</span></p>
-    <div class="catalog">
-      <span><b id="c-categories">0</b> categories</span>
-      <span><b id="c-labels">0</b> labels</span>
-      <span><b id="c-wallets">0</b> wallets</span>
-      <span><b id="c-patterns">0</b> learned patterns</span>
+    <p class="counts">
+      Catalog:
+      <b id="c-categories">0</b> categories ·
+      <b id="c-labels">0</b> labels ·
+      <b id="c-wallets">0</b> wallets ·
+      <b id="c-patterns">0</b> patterns
+    </p>
+
+    <div class="section-title">Change queue</div>
+    <p class="counts">
+      Approved: <b id="r-approved-view">0</b> here / <b id="r-approved-total">0</b> total ·
+      Declined: <b id="r-declined">0</b>
+    </p>
+    <button class="primary" id="process" disabled>▶ Process approved</button>
+    <div class="row-split">
+      <button class="secondary" id="tuning">Tuning…</button>
+      <button class="danger" id="clear-approved" title="Discard all pending approvals (retraining data is kept)">
+        Clear queue
+      </button>
     </div>
+
+    <div class="section-title">Learning</div>
     <div class="toolbar">
-      <button id="scan">Scan transactions</button>
-      <button id="learn">Learn this screen</button>
-      <button class="secondary" id="refresh">Refresh catalog</button>
+      <button class="secondary" id="learn">Learn transactions</button>
+      <button class="secondary" id="refresh">Refresh categories</button>
     </div>
-    <div class="catalog">
-      <span>Approved: <b id="r-approved-view">0</b> here / <b id="r-approved-total">0</b> total</span>
-      <span>Declined: <b id="r-declined">0</b></span>
-    </div>
-    <div class="toolbar">
-      <button id="process" disabled>Process approved</button>
-      <button class="secondary" id="retraining">Retraining…</button>
-      <button class="secondary" id="clear-approved" title="Discard all pending approvals (keeps retraining data)">Clear approved</button>
-    </div>
-    <div id="results"></div>
+
     <script src="popup.js"></script>
   </body>
 </html>

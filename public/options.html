@@ -45,6 +45,7 @@
         font-size: 13px;
       }
       button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+      button.danger { background: #b91c1c; color: #fff; }
       button:hover { filter: brightness(0.96); }
       button:disabled { opacity: 0.5; cursor: default; }
       nav.tabs { display: flex; gap: 6px; margin: 16px 0; border-bottom: 1px solid var(--border); }
@@ -72,6 +73,15 @@
       form.rule .row-check { flex-direction: row; align-items: center; gap: 6px; }
       form.rule .actions { grid-column: 1 / -1; display: flex; gap: 8px; }
       .banner { padding: 8px 12px; border-radius: 8px; background: rgba(36,198,160,0.12); color: var(--accent); margin: 8px 0; font-size: 13px; }
+      .config-row { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 14px 0; border-bottom: 1px solid var(--border); }
+      .config-title { font-weight: 600; margin-bottom: 2px; }
+      .config-row .muted { font-size: 12px; max-width: 560px; }
+      .config-control { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+      .config-control input[type="range"] { width: 160px; accent-color: var(--accent); }
+      .config-control input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
+      .config-val { font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; color: var(--muted); font-weight: 600; }
+      .config-row.disabled { opacity: 0.45; }
+      .config-row.disabled .config-control { pointer-events: none; }
     </style>
   </head>
   <body>
@@ -80,22 +90,66 @@
         <h1>Auto Spendee — Settings</h1>
         <div class="updated muted" id="updated">Catalog never refreshed.</div>
       </div>
-      <div>
-        <button id="refresh">Refresh from Spendee</button>
-      </div>
     </header>
     <div id="status" class="muted"></div>
 
     <nav class="tabs" id="tabs">
-      <button data-tab="categories" class="active">Categories</button>
+      <button data-tab="config" class="active">Configuration</button>
+      <button data-tab="categories">Categories</button>
       <button data-tab="labels">Labels</button>
       <button data-tab="wallets">Wallets</button>
-      <button data-tab="rules">Rules</button>
       <button data-tab="model">Model</button>
-      <button data-tab="retraining">Retraining</button>
+      <button data-tab="tuning">Tuning</button>
+      <button data-tab="danger">Danger zone</button>
     </nav>
 
-    <section id="tab-categories" class="active">
+    <section id="tab-config" class="active">
+      <h2>Configuration</h2>
+      <div class="config">
+        <div class="config-row">
+          <div>
+            <div class="config-title">Categorization threshold</div>
+            <div class="muted">Minimum classifier confidence for a category to be suggested at all. Higher = fewer, more certain suggestions; lower = more suggestions to review.</div>
+          </div>
+          <div class="config-control">
+            <input type="range" id="cfg-cat-threshold" min="40" max="100" step="1" />
+            <span class="config-val" id="cfg-cat-threshold-val">65%</span>
+          </div>
+        </div>
+        <div class="config-row">
+          <div>
+            <div class="config-title">Auto approve</div>
+            <div class="muted">Automatically approve confident category suggestions while scanning. Changes are still applied only when you run “Process approved”.</div>
+          </div>
+          <div class="config-control">
+            <input type="checkbox" id="cfg-auto-approve" />
+            <span class="config-val" id="cfg-auto-approve-state">Disabled</span>
+          </div>
+        </div>
+        <div class="config-row" id="cfg-auto-threshold-row">
+          <div>
+            <div class="config-title">Auto approve threshold</div>
+            <div class="muted">Confidence at or above which a suggestion is auto-approved. Only used when Auto approve is on.</div>
+          </div>
+          <div class="config-control">
+            <input type="range" id="cfg-auto-threshold" min="60" max="100" step="1" />
+            <span class="config-val" id="cfg-auto-threshold-val">97%</span>
+          </div>
+        </div>
+        <div class="config-row">
+          <div>
+            <div class="config-title">Transfer categorization</div>
+            <div class="muted">When off, transfers are never suggested nor processed.</div>
+          </div>
+          <div class="config-control">
+            <input type="checkbox" id="cfg-transfer" />
+            <span class="config-val" id="cfg-transfer-state">Enabled</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-categories">
       <h2>Categories <span class="count" id="cat-count"></span></h2>
       <div id="categories" class="chips"></div>
     </section>
@@ -129,21 +183,25 @@
 
     <section id="tab-model">
       <h2>Learned classifier</h2>
-      <p class="muted">Learn from a screen of already-classified transactions via the popup's “Learn this screen” on a Spendee tab (one wallet at a time). The model is portable — export/import it between browsers.</p>
+      <p class="muted">Learn from a screen of already-classified transactions via the popup's “Learn transactions” on a Spendee tab (one wallet at a time). The model is portable — export/import it between browsers.</p>
       <div id="model-stats"></div>
       <div class="actions" style="display:flex; gap:8px; margin:12px 0;">
         <button id="model-export" class="secondary">Export model (JSON)</button>
         <button id="model-import-btn" class="secondary">Import model…</button>
         <input id="model-import" type="file" accept="application/json" hidden />
-        <button id="model-classify">Classify current Spendee screen</button>
       </div>
-      <div id="model-predictions"></div>
     </section>
 
-    <section id="tab-retraining">
-      <h2>Retraining — declined suggestions <span class="count" id="retrain-count"></span></h2>
-      <p class="muted">Transactions whose suggestion you declined. Correct the category and/or labels and click <b>Queue</b> to send it to the approved queue (then run “Process approved” on the wallet screen), or <b>Reject</b> to drop it.</p>
+    <section id="tab-tuning">
+      <h2>Tuning — declined suggestions <span class="count" id="retrain-count"></span></h2>
+      <p class="muted">Transactions whose suggestion you declined. Correct the category and/or labels and click <b>Queue</b> to send it to the approved queue (then run “Process approved” on the wallet screen), or <b>Reject</b> to drop it. Each correction also nudges the model.</p>
       <div id="declined"></div>
+    </section>
+
+    <section id="tab-danger">
+      <h2>Danger zone</h2>
+      <p class="muted">Permanently delete everything Auto Spendee has stored in this browser: the learned model, catalog, automation rules, and the approve / decline / dismiss queues. This cannot be undone. It does <b>not</b> touch your Spendee account.</p>
+      <button id="delete-all" class="danger">Delete all extension data</button>
     </section>
 
     <script src="options.js"></script>

@@ -1,23 +1,16 @@
-// Popup UI: quick status, catalog summary, a read-only Scan preview, catalog
-// refresh, and a link to the full settings page. No account data is written.
+// Popup UI: quick status, catalog summary, learning, catalog refresh, and the
+// review queue (process / clear / retraining). No account data is written here.
 
 import type { ContentResponse, PopupRequest } from './spendee/messages';
 import { clearApproved, getCatalog, getModel } from './spendee/storage';
-import type { Transaction } from './spendee/types';
 
 const $ = (id: string) => document.getElementById(id);
 const statusEl = $('status');
-const resultsEl = $('results');
-const scanButton = $('scan') as HTMLButtonElement | null;
 const refreshButton = $('refresh') as HTMLButtonElement | null;
 const processButton = $('process') as HTMLButtonElement | null;
 
 function setStatus(message: string): void {
   if (statusEl) statusEl.textContent = message;
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);
 }
 
 async function activeTabId(): Promise<number | null> {
@@ -38,30 +31,6 @@ async function renderCatalogCounts(): Promise<void> {
   $('c-patterns')!.textContent = String(model.categoryPatterns.length + model.labelPatterns.length);
 }
 
-function renderTransactions(transactions: Transaction[]): void {
-  if (!resultsEl) return;
-  if (transactions.length === 0) {
-    resultsEl.innerHTML = '<p class="empty">No transactions found on this page.</p>';
-    return;
-  }
-  const rows = transactions
-    .map((t) => {
-      const labels = t.labels.length ? t.labels.join(', ') : '—';
-      return `<tr>
-        <td>${escapeHtml(t.date)}</td>
-        <td>${escapeHtml(t.categoryName)}</td>
-        <td class="note" title="${escapeHtml(t.note)}">${escapeHtml(t.note)}</td>
-        <td>${escapeHtml(labels)}</td>
-        <td class="amount">${escapeHtml(t.amount)}</td>
-      </tr>`;
-    })
-    .join('');
-  resultsEl.innerHTML = `<table>
-    <thead><tr><th>Date</th><th>Category</th><th>Note</th><th>Labels</th><th>Amount</th></tr></thead>
-    <tbody>${rows}</tbody>
-  </table>`;
-}
-
 async function refreshStatus(): Promise<void> {
   const tabId = await activeTabId();
   if (tabId == null) {
@@ -72,42 +41,23 @@ async function refreshStatus(): Promise<void> {
     const response = await send(tabId, { type: 'PING' });
     if (response.type === 'PONG') {
       setStatus(response.onTransactionsPage ? 'Ready (transactions page)' : 'Open a wallet transactions page');
-      if (scanButton) scanButton.disabled = !response.onTransactionsPage;
     }
   } catch {
     setStatus('Open Spendee (app.spendee.com) first');
-    if (scanButton) scanButton.disabled = true;
   }
 }
-
-scanButton?.addEventListener('click', async () => {
-  const tabId = await activeTabId();
-  if (tabId == null) return;
-  setStatus('Scanning…');
-  try {
-    const response = await send(tabId, { type: 'SCAN' });
-    if (response.type === 'SCAN_RESULT') {
-      setStatus(`Found ${response.transactions.length} transaction(s)`);
-      renderTransactions(response.transactions);
-    } else if (response.type === 'ERROR') {
-      setStatus(`Error: ${response.message}`);
-    }
-  } catch (error) {
-    setStatus(`Error: ${error instanceof Error ? error.message : String(error)}`);
-  }
-});
 
 refreshButton?.addEventListener('click', async () => {
   const tabId = await activeTabId();
   if (tabId == null) return;
-  setStatus('Refreshing catalog…');
+  setStatus('Refreshing categories…');
   try {
     const response = await send(tabId, { type: 'REFRESH_CATALOG' });
     if (response.type === 'CATALOG_RESULT') {
       await renderCatalogCounts();
       const a = response.added;
       const total = a.categories.length + a.labels.length + a.wallets.length;
-      setStatus(total ? `Learned ${total} new item(s)` : 'Catalog up to date');
+      setStatus(total ? `Added ${total} new item(s) to the catalog` : 'Catalog up to date');
     } else if (response.type === 'ERROR') {
       setStatus(`Error: ${response.message}`);
     }
@@ -119,13 +69,13 @@ refreshButton?.addEventListener('click', async () => {
 $('learn')?.addEventListener('click', async () => {
   const tabId = await activeTabId();
   if (tabId == null) return;
-  setStatus('Learning this screen…');
+  setStatus('Learning transactions…');
   try {
     const response = await send(tabId, { type: 'LEARN' });
     if (response.type === 'LEARN_RESULT') {
       await renderCatalogCounts();
       const s = response.stats;
-      setStatus(`Learned ${s.transactions} tx → ${s.categoryPatterns} category + ${s.labelPatterns} label patterns`);
+      setStatus(`Learned from ${s.transactions} transactions → ${s.categoryPatterns} category + ${s.labelPatterns} label patterns`);
     } else if (response.type === 'ERROR') {
       setStatus(`Error: ${response.message}`);
     }
@@ -143,7 +93,12 @@ async function refreshReviewStats(): Promise<void> {
       $('r-approved-view')!.textContent = String(response.approvedCurrentView);
       $('r-approved-total')!.textContent = String(response.approvedTotal);
       $('r-declined')!.textContent = String(response.declinedTotal);
-      if (processButton) processButton.disabled = response.approvedCurrentView === 0;
+      if (processButton) {
+        processButton.disabled = response.approvedCurrentView === 0;
+        processButton.textContent = response.approvedCurrentView
+          ? `▶ Process approved (${response.approvedCurrentView})`
+          : '▶ Process approved';
+      }
     }
   } catch {
     // Not on a Spendee tab — leave counts at 0.
@@ -171,13 +126,14 @@ processButton?.addEventListener('click', async () => {
 });
 
 $('clear-approved')?.addEventListener('click', async () => {
+  if (!confirm('Clear the approved queue? (retraining data is kept)')) return;
   await clearApproved();
   setStatus('Cleared the approved queue.');
   await refreshReviewStats();
 });
 
-$('retraining')?.addEventListener('click', () => {
-  void chrome.tabs.create({ url: chrome.runtime.getURL('options.html#retraining') });
+$('tuning')?.addEventListener('click', () => {
+  void chrome.tabs.create({ url: chrome.runtime.getURL('options.html#tuning') });
 });
 
 $('settings')?.addEventListener('click', () => chrome.runtime.openOptionsPage());

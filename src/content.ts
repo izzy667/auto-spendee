@@ -62,17 +62,22 @@ chrome.runtime.onMessage.addListener(
 
         case 'REFRESH_CATALOG': {
           (async () => {
-            if (isTransactionsPage()) await loadAllRows();
-            const transactions = isTransactionsPage() ? extractTransactions() : [];
-            const wallets = scanWallets();
-            const store = await getStore();
-            const { catalog, added } = mergeCatalog(store.catalog, {
-              transactions,
-              wallets,
-              at: Date.now(),
-            });
-            await saveCatalog(catalog);
-            sendResponse({ type: 'CATALOG_RESULT', ok: true, catalog, added });
+            beginProcessingOverlay('Refreshing categories…');
+            try {
+              if (isTransactionsPage()) await loadAllRows();
+              const transactions = isTransactionsPage() ? extractTransactions() : [];
+              const wallets = scanWallets();
+              const store = await getStore();
+              const { catalog, added } = mergeCatalog(store.catalog, {
+                transactions,
+                wallets,
+                at: Date.now(),
+              });
+              await saveCatalog(catalog);
+              sendResponse({ type: 'CATALOG_RESULT', ok: true, catalog, added });
+            } finally {
+              endProcessingOverlay();
+            }
           })();
           return true;
         }
@@ -97,10 +102,15 @@ chrome.runtime.onMessage.addListener(
             return false;
           }
           (async () => {
-            await loadAllRows();
-            const { model, stats } = learnModel(extractTransactions(), walletId, await getModel(), Date.now());
-            await saveModel(model);
-            sendResponse({ type: 'LEARN_RESULT', ok: true, stats });
+            beginProcessingOverlay('Learning transactions…');
+            try {
+              await loadAllRows();
+              const { model, stats } = learnModel(extractTransactions(), walletId, await getModel(), Date.now());
+              await saveModel(model);
+              sendResponse({ type: 'LEARN_RESULT', ok: true, stats });
+            } finally {
+              endProcessingOverlay();
+            }
           })();
           return true;
         }
@@ -163,7 +173,7 @@ chrome.runtime.onMessage.addListener(
             const entries = [...groups.entries()];
             const total = entries.length;
             let aborted = false;
-            beginProcessingOverlay(total);
+            beginProcessingOverlay(`Processing 0 of ${total}…`, { abortable: true });
             try {
               for (let i = 0; i < entries.length; i++) {
                 if (isAbortRequested()) {
@@ -171,7 +181,7 @@ chrome.runtime.onMessage.addListener(
                   break;
                 }
                 const [txKey, suggestions] = entries[i];
-                setProcessingStatus(`Przetwarzanie ${i + 1} z ${total}…`);
+                setProcessingStatus(`Processing ${i + 1} of ${total}…`);
                 const change = changeFromSuggestions(suggestions);
                 if (!change) continue;
                 // Skip parts already applied so re-processing is idempotent.
@@ -181,6 +191,8 @@ chrome.runtime.onMessage.addListener(
                   done.add(txKey);
                   continue;
                 }
+                // Respect the transfer-categorization setting: never apply a transfer.
+                if (residual.transfer && !store.settings.transferCategorization) continue;
                 let result = await applyChange(residual);
                 // A "nothing changed / timed out" failure during a batch is often a
                 // false negative: the edit did land but our in-editor detection

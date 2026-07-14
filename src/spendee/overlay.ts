@@ -24,8 +24,10 @@ import {
   suggestionKey,
   txKeyOf,
   upsertSuggestion,
+  type Suggestion,
   type SuggestionKind,
 } from './review';
+import { defaultSettings, type Settings } from './settings';
 import { getStore, setStore } from './storage';
 import type { Transaction } from './types';
 import { closeDebugPanel, showDebugPanel } from './debug-panel';
@@ -33,6 +35,7 @@ import { closeDebugPanel, showDebugPanel } from './debug-panel';
 const MARK = 'data-auto-spendee';
 
 let model: ClassifierModel = emptyModel();
+let settings: Settings = defaultSettings();
 let approvedKeys = new Set<string>();
 let declinedKeys = new Set<string>();
 let dismissedKeys = new Set<string>();
@@ -190,8 +193,11 @@ function debugButton(): HTMLElement {
 
 /** Category column: category/transfer pill on the first line, its buttons on a new line. */
 function makeCategoryBadge(tx: Transaction): HTMLElement {
-  const outcome = classifyWithModel(tx, model, currentWallet ?? '');
+  const outcome = classifyWithModel(tx, model, currentWallet ?? '', settings.categorizationThreshold);
   const change = outcomeToChange(tx, outcome);
+  // With transfer categorization off, a proposed transfer is neither shown nor
+  // actionable (and never gets processed).
+  const suppressedTransfer = !!change?.transfer && !settings.transferCategorization;
 
   const badge = document.createElement('div');
   badge.setAttribute(MARK, 'badge');
@@ -201,7 +207,7 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
   head.style.cssText = 'display:flex;flex-wrap:nowrap;align-items:center;gap:5px;overflow:hidden;min-width:0;';
   head.append(logoImg());
 
-  const value = change?.transfer ? change.transfer.toWallet : change?.category;
+  const value = suppressedTransfer ? undefined : change?.transfer ? change.transfer.toWallet : change?.category;
   const categoryKey = value ? suggestionKey(txKeyFor(tx), 'category', value) : '';
 
   if (value && !dismissedKeys.has(categoryKey)) {
@@ -214,10 +220,14 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
     actions.append(debugButton()); // ? shares the buttons line
     badge.append(head, actions);
   } else {
-    if (!value) {
-      const text = document.createElement('span');
+    const text = document.createElement('span');
+    text.style.cssText = 'color:#6b7280;font-size:11px;font-weight:600;';
+    if (suppressedTransfer) {
+      text.textContent = 'transfer (off)';
+      text.title = 'Transfer categorization is disabled in Configuration';
+      head.append(text);
+    } else if (!value) {
       text.textContent = outcome.category !== undefined ? 'matches' : 'unknown';
-      text.style.cssText = 'color:#6b7280;font-size:11px;font-weight:600;';
       text.title = outcome.category !== undefined ? 'Classifier agrees with the current category' : 'No confident suggestion';
       head.append(text);
     }
@@ -229,7 +239,7 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
 
 /** Note column: one pill (+ its buttons) per suggested label. */
 function makeLabelsBadge(tx: Transaction): HTMLElement | null {
-  const outcome = classifyWithModel(tx, model, currentWallet ?? '');
+  const outcome = classifyWithModel(tx, model, currentWallet ?? '', settings.categorizationThreshold);
   const change = outcomeToChange(tx, outcome);
   const txKey = txKeyFor(tx);
   const labels = (change?.labels ?? []).filter((label) => !dismissedKeys.has(suggestionKey(txKey, 'label', label)));
@@ -307,9 +317,54 @@ function annotate(): void {
       if (existing && existing.dataset.asRow === txKeyFor(transaction)) continue;
       renderRow(element, transaction);
     }
+    if (settings.autoApprove) void autoApprove(rows);
   } finally {
     observer?.observe(document.documentElement, { childList: true, subtree: true });
   }
+}
+
+/**
+ * Auto-approve confident category suggestions (queue only — nothing is applied
+ * to Spendee until the user runs "Process approved"). Only category/transfer
+ * suggestions at/above the auto-approve threshold that the user hasn't already
+ * approved, declined or dismissed are added. Idempotent: already-queued keys are
+ * skipped, so repeated annotation passes converge without re-writing. Affected
+ * rows are re-rendered so their badge turns "approved" immediately (the txKey is
+ * unchanged, so the normal stale-check would otherwise skip them).
+ */
+async function autoApprove(rows: { element: HTMLElement; transaction: Transaction }[]): Promise<void> {
+  if (!currentWallet) return;
+  const additions: { element: HTMLElement; transaction: Transaction; suggestion: Suggestion }[] = [];
+  for (const { element, transaction } of rows) {
+    const outcome = classifyWithModel(transaction, model, currentWallet, settings.categorizationThreshold);
+    const change = outcomeToChange(transaction, outcome);
+    if (!change) continue;
+    if (change.transfer && !settings.transferCategorization) continue;
+    const value = change.transfer ? change.transfer.toWallet : change.category;
+    if (!value) continue; // labels are never auto-approved
+    if (outcome.confidence < settings.autoApproveThreshold) continue;
+    const key = suggestionKey(txKeyFor(transaction), 'category', value);
+    if (approvedKeys.has(key) || declinedKeys.has(key) || dismissedKeys.has(key)) continue;
+    const suggestion = makeSuggestion(
+      currentWallet,
+      fingerprintOf(transaction),
+      { note: transaction.note, amount: transaction.amount, fromCategory: transaction.categoryName },
+      'category',
+      value,
+      !!change.transfer,
+      Date.now(),
+    );
+    additions.push({ element, transaction, suggestion });
+  }
+  if (additions.length === 0) return;
+  const store = await getStore();
+  let approved = store.approved;
+  for (const a of additions) approved = upsertSuggestion(approved, a.suggestion);
+  await setStore({ ...store, approved });
+  approvedKeys = new Set(approved.map((i) => i.key));
+  observer?.disconnect();
+  for (const a of additions) renderRow(a.element, a.transaction);
+  observer?.observe(document.documentElement, { childList: true, subtree: true });
 }
 
 function schedule(): void {
@@ -364,24 +419,26 @@ async function onPillAction(button: Element, action: Action): Promise<void> {
   observer?.observe(document.documentElement, { childList: true, subtree: true });
 }
 
-async function refreshFromStore(): Promise<{ modelChanged: boolean }> {
+async function refreshFromStore(): Promise<{ modelChanged: boolean; settingsChanged: boolean }> {
   const store = await getStore();
   const modelChanged =
     store.model.learnedAt !== model.learnedAt ||
     store.model.categoryPatterns.length !== model.categoryPatterns.length ||
     store.model.labelPatterns.length !== model.labelPatterns.length;
+  const settingsChanged = JSON.stringify(store.settings) !== JSON.stringify(settings);
   model = store.model;
+  settings = store.settings;
   approvedKeys = new Set(store.approved.map((i) => i.key));
   declinedKeys = new Set(store.declined.map((i) => i.key));
   dismissedKeys = new Set(store.dismissed);
-  return { modelChanged };
+  return { modelChanged, settingsChanged };
 }
 
 // ── Processing overlay (shown while approved changes are applied to Spendee) ──
 
-/** Show a full-screen "working" overlay with a progress line and an Abort
- *  button, and pause auto-annotation while the editor is being driven. */
-export function beginProcessingOverlay(total: number): void {
+/** Show a full-screen "working" overlay with a status line (and, when the
+ *  operation supports it, an Abort button), pausing auto-annotation meanwhile. */
+export function beginProcessingOverlay(message: string, opts: { abortable?: boolean } = {}): void {
   abortRequested = false;
   observer?.disconnect();
   processingOverlay?.remove();
@@ -410,15 +467,19 @@ export function beginProcessingOverlay(total: number): void {
   const status = document.createElement('div');
   status.setAttribute(MARK, 'proc-status');
   status.style.cssText = 'color:#374151;font-size:13px;margin-bottom:16px;';
-  status.textContent = `Przetwarzanie 0 z ${total}…`;
+  status.textContent = message;
 
-  const abort = document.createElement('button');
-  abort.setAttribute(MARK, 'abort');
-  abort.textContent = 'Przerwij';
-  abort.style.cssText =
-    'padding:8px 18px;border:1px solid #ef4444;border-radius:8px;background:#fff;color:#b91c1c;font-size:13px;font-weight:600;cursor:pointer;';
+  card.append(head, spinner, status);
 
-  card.append(head, spinner, status, abort);
+  if (opts.abortable) {
+    const abort = document.createElement('button');
+    abort.setAttribute(MARK, 'abort');
+    abort.textContent = 'Abort';
+    abort.style.cssText =
+      'padding:8px 18px;border:1px solid #ef4444;border-radius:8px;background:#fff;color:#b91c1c;font-size:13px;font-weight:600;cursor:pointer;';
+    card.append(abort);
+  }
+
   backdrop.append(card);
   document.body.appendChild(backdrop);
   processingOverlay = backdrop;
@@ -452,8 +513,8 @@ export async function startAutoClassifier(): Promise<void> {
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes.autoSpendee) return;
-    void refreshFromStore().then(({ modelChanged }) => {
-      if (modelChanged) clearBadges();
+    void refreshFromStore().then(({ modelChanged, settingsChanged }) => {
+      if (modelChanged || settingsChanged) clearBadges();
       schedule();
     });
   });
@@ -469,7 +530,7 @@ export async function startAutoClassifier(): Promise<void> {
       const role = overlayNode.getAttribute(MARK);
       if (role === 'abort') {
         abortRequested = true;
-        setProcessingStatus('Przerywam — dokończę bieżącą zmianę…');
+        setProcessingStatus('Aborting — finishing the current change…');
         return;
       }
       if (role === 'proc-backdrop') return; // swallow clicks on the working overlay
@@ -479,7 +540,9 @@ export async function startAutoClassifier(): Promise<void> {
       }
       if (role === 'debug') {
         const found = findRow(overlayNode);
-        if (found && currentWallet) showDebugPanel(explainClassification(found.transaction, model, currentWallet));
+        if (found && currentWallet) {
+          showDebugPanel(explainClassification(found.transaction, model, currentWallet, settings.categorizationThreshold));
+        }
       } else if (role === 'approve' || role === 'decline' || role === 'dismiss') {
         void onPillAction(overlayNode, role);
       }

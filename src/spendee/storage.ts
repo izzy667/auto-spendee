@@ -6,6 +6,7 @@ import { emptyCatalog, type Catalog } from './catalog';
 import type { Rule } from './classify';
 import { emptyModel, type ClassifierModel } from './learn';
 import type { Suggestion } from './review';
+import { normalizeSettings, type Settings } from './settings';
 
 const STORE_KEY = 'autoSpendee';
 
@@ -13,6 +14,8 @@ export interface Store {
   catalog: Catalog;
   rules: Rule[];
   model: ClassifierModel;
+  /** User-configurable behaviour (Configuration tab). */
+  settings: Settings;
   /** Suggestions the user approved — queued to apply to Spendee. */
   approved: Suggestion[];
   /** Suggestions the user declined — kept for the retraining view. */
@@ -22,7 +25,15 @@ export interface Store {
 }
 
 function defaults(): Store {
-  return { catalog: emptyCatalog(), rules: [], model: emptyModel(), approved: [], declined: [], dismissed: [] };
+  return {
+    catalog: emptyCatalog(),
+    rules: [],
+    model: emptyModel(),
+    settings: normalizeSettings(undefined),
+    approved: [],
+    declined: [],
+    dismissed: [],
+  };
 }
 
 export async function getStore(): Promise<Store> {
@@ -32,6 +43,7 @@ export async function getStore(): Promise<Store> {
     catalog: raw.catalog ?? emptyCatalog(),
     rules: raw.rules ?? [],
     model: raw.model ?? emptyModel(),
+    settings: normalizeSettings(raw.settings),
     approved: raw.approved ?? [],
     declined: raw.declined ?? [],
     dismissed: raw.dismissed ?? [],
@@ -69,6 +81,15 @@ export async function saveModel(model: ClassifierModel): Promise<void> {
   await setStore({ ...store, model });
 }
 
+export async function getSettings(): Promise<Settings> {
+  return (await getStore()).settings;
+}
+
+export async function saveSettings(settings: Settings): Promise<void> {
+  const store = await getStore();
+  await setStore({ ...store, settings });
+}
+
 export async function saveApproved(approved: Suggestion[]): Promise<void> {
   const store = await getStore();
   await setStore({ ...store, approved });
@@ -87,6 +108,15 @@ export async function saveDeclined(declined: Suggestion[]): Promise<void> {
 export async function clearApproved(): Promise<void> {
   const store = await getStore();
   await setStore({ ...store, approved: [] });
+}
+
+/**
+ * Delete everything the extension has stored in this browser: the learned model,
+ * catalog, automation rules, and the approve/decline/dismiss queues. Irreversible.
+ * Does not touch the Spendee account.
+ */
+export async function clearAllData(): Promise<void> {
+  await chrome.storage.local.remove(STORE_KEY);
 }
 
 export { defaults as defaultStore };
