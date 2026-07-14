@@ -339,6 +339,9 @@ export interface MatchedPattern {
   amounts: number[];
   closeness: number;
   contribution: number;
+  /** True when this pattern matched by key but was excluded from scoring because
+   *  its income/expense type doesn't match the transaction. */
+  excluded?: boolean;
 }
 
 export interface CategoryScore {
@@ -383,9 +386,12 @@ export function explainClassification(
   const winner = ev.ranked[0];
   const confidence = ev.total > 0 && winner ? winner.score / ev.total : 0;
 
+  const txKind = amountKind(ev.amount);
   const matched = ev.catCands
     .map((p) => {
       const closeness = p.amounts.length ? Math.max(...p.amounts.map((a) => amountCloseness(ev.amount, a))) : 0;
+      const pk = patternKind(p);
+      const excluded = !!txKind && !p.target.startsWith(TRANSFER_PREFIX) && !!pk && pk !== txKind;
       return {
         walletId: p.walletId,
         target: p.target,
@@ -393,6 +399,7 @@ export function explainClassification(
         amounts: p.amounts,
         closeness,
         contribution: p.count + AMOUNT_WEIGHT * closeness,
+        excluded,
       };
     })
     .sort((a, b) => b.contribution - a.contribution);

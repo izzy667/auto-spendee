@@ -34,10 +34,12 @@ export function showDebugPanel(x: Explanation): void {
 
   const matchedRows = x.matched.length
     ? x.matched
-        .map(
-          (m) =>
-            `<tr><td>${esc(m.target)}</td><td style="text-align:right">${m.count}</td><td style="text-align:right">${pct(m.closeness)}</td><td style="text-align:right">${num(m.contribution)}</td><td style="color:#6b7280">${esc(amountsSummary(m.amounts))}</td><td style="color:#6b7280">${esc(m.walletId.slice(0, 8))}</td></tr>`,
-        )
+        .map((m) => {
+          const rowStyle = m.excluded ? ' style="opacity:0.55;"' : '';
+          const name = m.excluded ? `<span style="text-decoration:line-through">${esc(m.target)}</span>` : esc(m.target);
+          const wallet = m.excluded ? '<span style="color:#b45309">wrong type</span>' : esc(m.walletId.slice(0, 8));
+          return `<tr${rowStyle}><td>${name}</td><td style="text-align:right">${m.count}</td><td style="text-align:right">${pct(m.closeness)}</td><td style="text-align:right">${num(m.contribution)}</td><td style="color:#6b7280">${esc(amountsSummary(m.amounts))}</td><td style="color:#6b7280">${wallet}</td></tr>`;
+        })
         .join('')
     : '<tr><td colspan="6" style="color:#6b7280">no matching patterns</td></tr>';
 
