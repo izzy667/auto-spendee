@@ -128,6 +128,8 @@
       .pat-scroll { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
       .pat-scroll table th { position: sticky; top: 0; background: var(--surface); }
       .pat-scroll td, .pat-scroll th { padding: 6px 10px; }
+      .pat-scroll tbody tr[data-note] { cursor: pointer; }
+      .pat-scroll tbody tr[data-note]:hover { background: var(--brand-soft); }
       .kind-tag { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; }
       .kind-tag.expense { background: rgba(229,72,77,0.14); color: var(--danger); }
       .kind-tag.income { background: rgba(36,198,160,0.16); color: var(--brand-strong); }

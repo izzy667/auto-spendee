@@ -178,7 +178,10 @@ function renderPatterns(): void {
     const kind = sum > 0 ? 'income' : sum < 0 ? 'expense' : '';
     const tag = kind ? ` <span class="kind-tag ${kind}">${kind}</span>` : '';
     const search = escapeHtml(`${keyExact} ${target}`.toLowerCase());
-    return `<tr data-search="${search}"><td>${escapeHtml(target)}${tag}</td><td class="muted">${escapeHtml(keyExact)}</td><td style="text-align:right">${count}</td></tr>`;
+    const sample = amounts.find((a) => Number.isFinite(a));
+    const dataAmount = sample !== undefined ? String(sample) : '';
+    // data-note/data-amount let a click load this pattern into the tester.
+    return `<tr data-search="${search}" data-note="${escapeHtml(keyExact)}" data-amount="${escapeHtml(dataAmount)}"><td>${escapeHtml(target)}${tag}</td><td class="muted">${escapeHtml(keyExact)}</td><td style="text-align:right">${count}</td></tr>`;
   };
   const cats = currentModel.categoryPatterns
     .filter((p) => p.walletId === wid)
@@ -192,6 +195,7 @@ function renderPatterns(): void {
     .join('');
   el.innerHTML = `
     <div class="pat-head"><h4>Patterns — ${escapeHtml(name)}</h4><input class="filter" placeholder="Filter by note key or category…" /></div>
+    <div class="muted" style="font-size:11.5px;margin-bottom:8px;">Click a pattern to load its note key (+ a sample amount) into the tester below and run it.</div>
     <div class="pat-scroll"><table><thead><tr><th>Category</th><th>Note key (keyExact)</th><th style="text-align:right">Count</th></tr></thead><tbody>${cats || '<tr><td colspan="3" class="muted">no category patterns</td></tr>'}</tbody></table></div>
     <h4 style="font-size:12px;margin:14px 0 4px;">Label patterns</h4>
     <div class="pat-scroll"><table><thead><tr><th>Label</th><th>Note key (keyExact)</th><th style="text-align:right">Count</th></tr></thead><tbody>${labs || '<tr><td colspan="3" class="muted">no label patterns</td></tr>'}</tbody></table></div>`;
@@ -525,6 +529,17 @@ function initModelBrowse(): void {
     document.querySelectorAll<HTMLElement>('#model-patterns tr[data-search]').forEach((r) => {
       r.style.display = !term || (r.dataset.search ?? '').includes(term) ? '' : 'none';
     });
+  });
+  // Click a pattern → load its note key + sample amount into the tester and run it.
+  $('model-patterns')?.addEventListener('click', (e) => {
+    const row = (e.target as HTMLElement).closest('tr[data-note]') as HTMLElement | null;
+    if (!row) return;
+    const noteInput = $<HTMLInputElement>('check-note');
+    const amtInput = $<HTMLInputElement>('check-amount');
+    if (noteInput) noteInput.value = row.dataset.note ?? '';
+    if (amtInput) amtInput.value = row.dataset.amount ?? '';
+    ($<HTMLButtonElement>('check-run'))?.click();
+    $('check-result')?.scrollIntoView({ block: 'nearest' });
   });
 }
 
