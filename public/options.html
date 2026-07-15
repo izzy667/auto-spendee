@@ -118,21 +118,24 @@
       .config-row.disabled { opacity: 0.45; }
       .config-row.disabled .config-control { pointer-events: none; }
 
-      /* Model list selection + pattern browser */
-      tbody tr[data-select] { cursor: pointer; }
-      tbody tr.sel { background: var(--brand-soft); }
-      #model-patterns { margin-top: 16px; }
-      .pat-head { display: flex; align-items: center; gap: 10px; margin: 6px 0 8px; }
-      .pat-head h4 { font-size: 13px; margin: 0; }
-      #model-patterns input.filter { flex: 1; max-width: 260px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; }
-      .pat-scroll { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
+      /* Model list + patterns modal */
+      #model-stats tbody tr[data-select] { cursor: pointer; }
+      #model-stats tbody tr.sel { background: var(--brand-soft); }
+      .kind-tag { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; }
+      .kind-tag.expense { background: rgba(229,72,77,0.14); color: var(--danger); }
+      .kind-tag.income { background: rgba(36,198,160,0.16); color: var(--brand-strong); }
+      .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 1000; display: flex; align-items: flex-start; justify-content: center; padding: 40px 16px; }
+      .modal { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-lg); width: 580px; max-width: 94vw; max-height: 86vh; overflow: auto; padding: 18px 20px; }
+      .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+      .modal-head h3 { margin: 0; font-size: 15px; }
+      .modal-close { background: transparent; border: 0; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; box-shadow: none; padding: 2px 6px; }
+      .modal-close:hover { color: var(--text); transform: none; filter: none; }
+      .modal .filter { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; margin: 8px 0 12px; }
+      .pat-scroll { max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
       .pat-scroll table th { position: sticky; top: 0; background: var(--surface); }
       .pat-scroll td, .pat-scroll th { padding: 6px 10px; }
       .pat-scroll tbody tr[data-note] { cursor: pointer; }
       .pat-scroll tbody tr[data-note]:hover { background: var(--brand-soft); }
-      .kind-tag { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; }
-      .kind-tag.expense { background: rgba(229,72,77,0.14); color: var(--danger); }
-      .kind-tag.income { background: rgba(36,198,160,0.16); color: var(--brand-strong); }
 
       /* Classifier tester */
       .check-box { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
@@ -261,13 +264,11 @@
         <input id="model-import" type="file" accept="application/json" hidden />
       </div>
 
-      <div id="model-patterns"></div>
-
       <div class="check-box">
         <div class="check-title">Test the classifier</div>
         <p class="muted" style="margin-top:0;">
           Type a transaction <b>note</b> exactly as it appears in Spendee (and optionally an amount) — the classifier keys on the full note. Same reasoning as the on-page “?” debug, with the full wallet-first → global hierarchy.
-          Testing as <b id="check-wallet-label">—</b> (click a wallet in the list above to change).
+          Context: <b id="check-wallet-label">—</b> (set by clicking a pattern in a wallet's browser; defaults to the largest model).
         </p>
         <div class="check-row">
           <input type="text" id="check-note" placeholder="Transaction note (full text)" />

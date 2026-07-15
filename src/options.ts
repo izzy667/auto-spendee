@@ -115,7 +115,7 @@ function renderRules(rules: Rule[]): void {
 
 // ── Model (learned classifier) ──
 let currentModel: ClassifierModel | null = null;
-let selectedWallet: string | null = null;
+let testWallet: string | null = null; // wallet context for the tester (full wallet-first → global)
 
 function renderModel(model: ClassifierModel): void {
   currentModel = model;
@@ -133,9 +133,10 @@ function renderModel(model: ClassifierModel): void {
     perWallet.set(p.walletId, w);
   }
   const walletIds = [...perWallet.keys()];
-  // Default the selected wallet (used for pattern browsing + as the test context)
-  // to the first, and keep it valid across model changes.
-  if (!selectedWallet || !walletIds.includes(selectedWallet)) selectedWallet = walletIds[0] ?? null;
+  // Default the tester context to the largest model; keep it valid across changes.
+  if (!testWallet || !walletIds.includes(testWallet)) {
+    testWallet = [...perWallet.entries()].sort((a, b) => b[1].cat - a[1].cat)[0]?.[0] ?? null;
+  }
 
   if (perWallet.size === 0) {
     el.innerHTML = '<p class="empty">Model is empty. Learn from a Spendee screen to build it.</p>';
@@ -143,7 +144,7 @@ function renderModel(model: ClassifierModel): void {
     const wallets = [...perWallet.entries()]
       .map(([id, w]) => {
         const name = walletNames.get(id) ?? id;
-        return `<tr data-select="${escapeHtml(id)}" class="${id === selectedWallet ? 'sel' : ''}">
+        return `<tr data-select="${escapeHtml(id)}" class="${id === testWallet ? 'sel' : ''}">
           <td title="${escapeHtml(id)}">${escapeHtml(name)}</td>
           <td>${w.cat}</td>
           <td>${w.lab}</td>
@@ -151,28 +152,28 @@ function renderModel(model: ClassifierModel): void {
         </tr>`;
       })
       .join('');
-    el.innerHTML = `<p class="muted">Learned ${model.learnedAt ? new Date(model.learnedAt).toLocaleString() : 'never'} · ${model.categoryPatterns.length} category + ${model.labelPatterns.length} label patterns. <span class="muted">Click a wallet to browse its patterns / set it as the test context.</span></p>
+    el.innerHTML = `<p class="muted">Learned ${model.learnedAt ? new Date(model.learnedAt).toLocaleString() : 'never'} · ${model.categoryPatterns.length} category + ${model.labelPatterns.length} label patterns. <span class="muted">Click a wallet to browse its patterns.</span></p>
       <table><thead><tr><th>Wallet</th><th>Category patterns</th><th>Label patterns</th><th></th></tr></thead><tbody>${wallets}</tbody></table>`;
   }
-  renderPatterns();
   updateCheckLabel();
 }
 
 function updateCheckLabel(): void {
   const lbl = $('check-wallet-label');
-  if (lbl) lbl.textContent = selectedWallet ? (walletNames.get(selectedWallet) ?? selectedWallet) : '—';
+  if (lbl) lbl.textContent = testWallet ? (walletNames.get(testWallet) ?? testWallet) : '—';
 }
 
-/** Browse the selected wallet's learned patterns (category + label). */
-function renderPatterns(): void {
-  const el = $('model-patterns');
-  if (!el) return;
-  if (!selectedWallet || !currentModel) {
-    el.innerHTML = '';
-    return;
-  }
-  const wid = selectedWallet;
-  const name = walletNames.get(wid) ?? wid;
+function closePatternsModal(): void {
+  document.querySelectorAll('[data-patterns-modal]').forEach((n) => n.remove());
+}
+
+/** Open a separate modal browsing one wallet's learned patterns. Clicking a
+ *  pattern loads it into the tester (with this wallet as context) and runs it. */
+function openPatternsModal(walletId: string): void {
+  if (!currentModel) return;
+  const model = currentModel;
+  closePatternsModal();
+  const name = walletNames.get(walletId) ?? walletId;
   const row = (target: string, keyExact: string, count: number, amounts: number[]) => {
     const sum = amounts.reduce((a, b) => a + b, 0);
     const kind = sum > 0 ? 'income' : sum < 0 ? 'expense' : '';
@@ -180,25 +181,57 @@ function renderPatterns(): void {
     const search = escapeHtml(`${keyExact} ${target}`.toLowerCase());
     const sample = amounts.find((a) => Number.isFinite(a));
     const dataAmount = sample !== undefined ? String(sample) : '';
-    // data-note/data-amount let a click load this pattern into the tester.
     return `<tr data-search="${search}" data-note="${escapeHtml(keyExact)}" data-amount="${escapeHtml(dataAmount)}"><td>${escapeHtml(target)}${tag}</td><td class="muted">${escapeHtml(keyExact)}</td><td style="text-align:right">${count}</td></tr>`;
   };
-  const cats = currentModel.categoryPatterns
-    .filter((p) => p.walletId === wid)
-    .sort((a, b) => b.count - a.count)
-    .map((p) => row(p.target, p.keyExact, p.count, p.amounts))
-    .join('');
-  const labs = currentModel.labelPatterns
-    .filter((p) => p.walletId === wid)
-    .sort((a, b) => b.count - a.count)
-    .map((p) => row(p.target, p.keyExact, p.count, p.amounts))
-    .join('');
-  el.innerHTML = `
-    <div class="pat-head"><h4>Patterns — ${escapeHtml(name)}</h4><input class="filter" placeholder="Filter by note key or category…" /></div>
-    <div class="muted" style="font-size:11.5px;margin-bottom:8px;">Click a pattern to load its note key (+ a sample amount) into the tester below and run it.</div>
+  const rowsFor = (patterns: typeof model.categoryPatterns) =>
+    patterns
+      .filter((p) => p.walletId === walletId)
+      .sort((a, b) => b.count - a.count)
+      .map((p) => row(p.target, p.keyExact, p.count, p.amounts))
+      .join('');
+  const cats = rowsFor(model.categoryPatterns);
+  const labs = rowsFor(model.labelPatterns);
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  backdrop.dataset.patternsModal = '1';
+  backdrop.innerHTML = `<div class="modal">
+    <div class="modal-head"><h3>Patterns — ${escapeHtml(name)}</h3><button class="modal-close" title="Close">×</button></div>
+    <div class="muted" style="font-size:12px;">Click a pattern to load it into the tester (context: ${escapeHtml(name)}) and run it.</div>
+    <input class="filter" placeholder="Filter by note key or category…" />
     <div class="pat-scroll"><table><thead><tr><th>Category</th><th>Note key (keyExact)</th><th style="text-align:right">Count</th></tr></thead><tbody>${cats || '<tr><td colspan="3" class="muted">no category patterns</td></tr>'}</tbody></table></div>
     <h4 style="font-size:12px;margin:14px 0 4px;">Label patterns</h4>
-    <div class="pat-scroll"><table><thead><tr><th>Label</th><th>Note key (keyExact)</th><th style="text-align:right">Count</th></tr></thead><tbody>${labs || '<tr><td colspan="3" class="muted">no label patterns</td></tr>'}</tbody></table></div>`;
+    <div class="pat-scroll"><table><thead><tr><th>Label</th><th>Note key (keyExact)</th><th style="text-align:right">Count</th></tr></thead><tbody>${labs || '<tr><td colspan="3" class="muted">no label patterns</td></tr>'}</tbody></table></div>
+  </div>`;
+
+  backdrop.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    if (t === backdrop || t.closest('.modal-close')) {
+      closePatternsModal();
+      return;
+    }
+    const prow = t.closest('tr[data-note]') as HTMLElement | null;
+    if (!prow) return;
+    testWallet = walletId;
+    const noteInput = $<HTMLInputElement>('check-note');
+    const amtInput = $<HTMLInputElement>('check-amount');
+    if (noteInput) noteInput.value = prow.dataset.note ?? '';
+    if (amtInput) amtInput.value = prow.dataset.amount ?? '';
+    closePatternsModal();
+    updateCheckLabel();
+    $<HTMLButtonElement>('check-run')?.click();
+    $('check-result')?.scrollIntoView({ block: 'nearest' });
+  });
+  backdrop.addEventListener('input', (e) => {
+    const inp = e.target as HTMLElement;
+    if (!inp.classList.contains('filter')) return;
+    const term = (inp as HTMLInputElement).value.toLowerCase().trim();
+    backdrop.querySelectorAll<HTMLElement>('tr[data-search]').forEach((r) => {
+      r.style.display = !term || (r.dataset.search ?? '').includes(term) ? '' : 'none';
+    });
+  });
+
+  document.body.appendChild(backdrop);
 }
 
 function download(filename: string, text: string): void {
@@ -487,7 +520,7 @@ function initModelCheck(): void {
   const run = async () => {
     const note = ($<HTMLInputElement>('check-note')?.value ?? '').trim();
     const amount = ($<HTMLInputElement>('check-amount')?.value ?? '').trim();
-    const walletId = selectedWallet ?? ''; // wallet context = the selected model; full wallet-first → global hierarchy
+    const walletId = testWallet ?? ''; // wallet context; full wallet-first → global hierarchy
     const out = $('check-result');
     if (!out) return;
     if (!note) {
@@ -512,34 +545,15 @@ function initModelCheck(): void {
 }
 
 function initModelBrowse(): void {
-  // Select a wallet's model: browse its patterns + use it as the test context.
+  // Click a wallet row → open its patterns in a separate modal.
   $('model-stats')?.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     if (t.closest('button[data-forget]')) return; // delete is handled separately
     const row = t.closest('tr[data-select]') as HTMLElement | null;
-    if (!row || !currentModel) return;
-    selectedWallet = row.dataset.select ?? null;
-    renderModel(currentModel);
+    if (row?.dataset.select) openPatternsModal(row.dataset.select);
   });
-  // Live filter of the pattern list (toggle row visibility — no re-render).
-  $('model-patterns')?.addEventListener('input', (e) => {
-    const inp = e.target as HTMLElement;
-    if (!inp.classList.contains('filter')) return;
-    const term = (inp as HTMLInputElement).value.toLowerCase().trim();
-    document.querySelectorAll<HTMLElement>('#model-patterns tr[data-search]').forEach((r) => {
-      r.style.display = !term || (r.dataset.search ?? '').includes(term) ? '' : 'none';
-    });
-  });
-  // Click a pattern → load its note key + sample amount into the tester and run it.
-  $('model-patterns')?.addEventListener('click', (e) => {
-    const row = (e.target as HTMLElement).closest('tr[data-note]') as HTMLElement | null;
-    if (!row) return;
-    const noteInput = $<HTMLInputElement>('check-note');
-    const amtInput = $<HTMLInputElement>('check-amount');
-    if (noteInput) noteInput.value = row.dataset.note ?? '';
-    if (amtInput) amtInput.value = row.dataset.amount ?? '';
-    ($<HTMLButtonElement>('check-run'))?.click();
-    $('check-result')?.scrollIntoView({ block: 'nearest' });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closePatternsModal();
   });
 }
 
