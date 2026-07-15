@@ -4,7 +4,7 @@
 // No AI at runtime — everything here operates purely on the learned data.
 
 import { normalize } from './dom';
-import { amountCloseness, keyExact, keyMerchant, parseAmount } from './features';
+import { amountCloseness, keyExact, keyMerchant, noteTokens, parseAmount } from './features';
 import type { Transaction, TxChange, TxFingerprint } from './types';
 
 /** A weighted piece of evidence: "on wallet W, notes like K were target T". */
@@ -25,10 +25,18 @@ export interface ClassifierModel {
   learnedAt: number;
   categoryPatterns: Pattern[];
   labelPatterns: Pattern[];
+  /**
+   * Layer-2 weighting base: token → number of DISTINCT category targets whose
+   * patterns contain it. Rebuilt after every learn/tuning. A token spread across
+   * many categories (e.g. "transakcja", "kartą") is generic → low weight; one
+   * confined to a single category (e.g. "lidl") is discriminative → high weight,
+   * regardless of how frequently it occurs.
+   */
+  tokenCategoryFreq?: Record<string, number>;
 }
 
 export function emptyModel(): ClassifierModel {
-  return { version: 1, learnedAt: 0, categoryPatterns: [], labelPatterns: [] };
+  return { version: 1, learnedAt: 0, categoryPatterns: [], labelPatterns: [], tokenCategoryFreq: {} };
 }
 
 // ── Tuning constants (static, data-only) ──
@@ -42,6 +50,29 @@ const LABEL_THRESHOLD = 0.5;
 const MAX_AMOUNTS = 30;
 /** Marker for transfer category targets, encoding the destination wallet. */
 const TRANSFER_PREFIX = 'Transfer → ';
+/** Layer 2 (weighted-token fallback): minimum weighted-Jaccard similarity to propose. */
+const MIN_WEIGHTED_SIM = 0.5;
+
+/**
+ * Rebuild the Layer-2 weighting base: for each ≥3-char token, how many DISTINCT
+ * category targets its patterns cover. Called after every learn/tuning.
+ */
+function computeTokenCategoryFreq(categoryPatterns: Pattern[]): Record<string, number> {
+  const tokenCats = new Map<string, Set<string>>();
+  for (const p of categoryPatterns) {
+    for (const t of new Set(p.keyMerchant ? p.keyMerchant.split(' ') : [])) {
+      let cats = tokenCats.get(t);
+      if (!cats) {
+        cats = new Set();
+        tokenCats.set(t, cats);
+      }
+      cats.add(p.target);
+    }
+  }
+  const out: Record<string, number> = {};
+  for (const [t, cats] of tokenCats) out[t] = cats.size;
+  return out;
+}
 
 /** The learning target for a transaction's category (transfers encode their destination). */
 function categoryTarget(tx: Transaction): string {
@@ -132,17 +163,25 @@ export function learnModel(
   }
 
   return {
-    model: { version: 1, learnedAt: at, categoryPatterns, labelPatterns },
+    model: {
+      version: 1,
+      learnedAt: at,
+      categoryPatterns,
+      labelPatterns,
+      tokenCategoryFreq: computeTokenCategoryFreq(categoryPatterns),
+    },
     stats: { walletId, transactions: txCount, categoryPatterns: catIndex.size, labelPatterns: labIndex.size },
   };
 }
 
 /** Remove all learned patterns for one wallet from the model. Immutable. */
 export function forgetWallet(model: ClassifierModel, walletId: string): ClassifierModel {
+  const categoryPatterns = model.categoryPatterns.filter((p) => p.walletId !== walletId);
   return {
     ...model,
-    categoryPatterns: model.categoryPatterns.filter((p) => p.walletId !== walletId),
+    categoryPatterns,
     labelPatterns: model.labelPatterns.filter((p) => p.walletId !== walletId),
+    tokenCategoryFreq: computeTokenCategoryFreq(categoryPatterns),
   };
 }
 
@@ -150,11 +189,13 @@ export function forgetWallet(model: ClassifierModel, walletId: string): Classifi
 export function mergeModels(a: ClassifierModel, b: ClassifierModel): ClassifierModel {
   const wallets = new Set(b.categoryPatterns.concat(b.labelPatterns).map((p) => p.walletId));
   const keep = <T extends Pattern>(list: T[]) => list.filter((p) => !wallets.has(p.walletId));
+  const categoryPatterns = [...keep(a.categoryPatterns), ...b.categoryPatterns];
   return {
     version: 1,
     learnedAt: Math.max(a.learnedAt, b.learnedAt),
-    categoryPatterns: [...keep(a.categoryPatterns), ...b.categoryPatterns],
+    categoryPatterns,
     labelPatterns: [...keep(a.labelPatterns), ...b.labelPatterns],
+    tokenCategoryFreq: computeTokenCategoryFreq(categoryPatterns),
   };
 }
 
@@ -188,7 +229,13 @@ export function reinforceModel(
   if (category) categoryPatterns = bump(categoryPatterns, category);
   let labelPatterns = model.labelPatterns;
   for (const label of labels) labelPatterns = bump(labelPatterns, label);
-  return { ...model, categoryPatterns, labelPatterns, learnedAt: at };
+  return {
+    ...model,
+    categoryPatterns,
+    labelPatterns,
+    learnedAt: at,
+    tokenCategoryFreq: computeTokenCategoryFreq(categoryPatterns),
+  };
 }
 
 type StageFilter = (p: Pattern) => boolean;
@@ -233,23 +280,106 @@ interface Scored {
   keyMerchant: string;
   amount: number;
   stage: string;
-  chosen: StageFilter | null;
   catCands: Pattern[];
   ranked: { target: string; score: number; count: number }[];
   total: number;
   keyCount: number;
   labelDetail: { label: string; count: number; fraction: number }[];
+  /** 1 = exact/merchant-key match, 2 = weighted-token fallback, 0 = nothing. */
+  layer: 0 | 1 | 2;
+  winner?: string;
+  confidence: number;
+  uncertain: boolean;
+  /** The gate applied to confidence (config threshold for layer 1, MIN_WEIGHTED_SIM for layer 2). */
+  threshold: number;
+  /** Layer 2 only: per-pattern weighted-Jaccard similarity, for the debug evidence table. */
+  simByPattern?: Map<Pattern, number>;
+}
+
+/**
+ * Layer 2 — weighted-token fallback. Runs only when Layer 1 (exact/merchant key
+ * equality) yields no ranked category. Scores each category by the best
+ * weighted-Jaccard overlap between the note's ≥3-char tokens and a pattern's
+ * merchant tokens, weighting each token by **category spread** (a token confined
+ * to few categories counts a lot; boilerplate spread across many counts little),
+ * so it is immune to how frequently a merchant occurs. Wallet-first.
+ */
+function weightedFallback(
+  note: string,
+  model: ClassifierModel,
+  walletId: string,
+  txKind: CategoryKind | null,
+): { stage: string; ranked: { target: string; score: number; count: number }[]; matched: Pattern[]; sim: Map<Pattern, number> } | null {
+  const noteToks = [...new Set(noteTokens(note, 3))];
+  if (!noteToks.length) return null;
+  const categoryCount = new Set(model.categoryPatterns.map((p) => p.target)).size || 1;
+  const cf = model.tokenCategoryFreq ?? computeTokenCategoryFreq(model.categoryPatterns);
+  const weight = (t: string) => Math.log((categoryCount + 1) / ((cf[t] ?? 0) + 1)) + 1;
+  const noteWeights = new Map(noteToks.map((t) => [t, weight(t)] as const));
+
+  const similarity = (p: Pattern): number => {
+    const pt = new Set(p.keyMerchant ? p.keyMerchant.split(' ') : []);
+    if (!pt.size) return 0;
+    let inter = 0;
+    let union = 0;
+    for (const t of pt) {
+      const w = weight(t);
+      union += w;
+      if (noteWeights.has(t)) inter += w;
+    }
+    for (const [t, w] of noteWeights) if (!pt.has(t)) union += w;
+    return union > 0 ? inter / union : 0;
+  };
+
+  const rank = (patterns: Pattern[]) => {
+    const per = new Map<string, { score: number; count: number }>();
+    const sim = new Map<Pattern, number>();
+    for (const p of patterns) {
+      if (txKind && !p.target.startsWith(TRANSFER_PREFIX)) {
+        const pk = patternKind(p);
+        if (pk && pk !== txKind) continue;
+      }
+      const s = similarity(p);
+      if (s <= 0) continue;
+      sim.set(p, s);
+      const e = per.get(p.target) ?? { score: 0, count: 0 };
+      if (s > e.score) e.score = s; // best (max) similarity per category
+      e.count += p.count;
+      per.set(p.target, e);
+    }
+    const ranked = [...per.entries()]
+      .map(([target, v]) => ({ target, score: v.score, count: v.count }))
+      .sort((a, b) => b.score - a.score);
+    return { ranked, sim };
+  };
+
+  const finalize = (stage: string, r: { ranked: { target: string; score: number; count: number }[]; sim: Map<Pattern, number> }) => ({
+    stage,
+    ranked: r.ranked,
+    // Evidence for the debug UI: top overlapping patterns by similarity.
+    matched: [...r.sim.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([p]) => p),
+    sim: r.sim,
+  });
+
+  // Wallet-first, then all wallets.
+  const wallet = rank(model.categoryPatterns.filter((p) => p.walletId === walletId));
+  if (wallet.ranked[0] && wallet.ranked[0].score >= MIN_WEIGHTED_SIM) return finalize('weighted (wallet)', wallet);
+  const global = rank(model.categoryPatterns);
+  if (global.ranked[0] && global.ranked[0].score >= MIN_WEIGHTED_SIM) return finalize('weighted (global)', global);
+  return null;
 }
 
 /** Shared scoring core used by both classifyWithModel and explainClassification. */
-function evaluate(tx: Transaction, model: ClassifierModel, walletId: string): Scored {
+function evaluate(tx: Transaction, model: ClassifierModel, walletId: string, threshold: number): Scored {
   const keyExactVal = keyExact(tx.note);
   const keyMerchantVal = keyMerchant(tx.note);
   const amount = parseAmount(tx.amount);
+  const txKind = amountKind(amount);
 
-  let chosen: StageFilter | null = null;
+  // ── Layer 1: exact/merchant key equality (wallet-first → global) ──
   let stageName = 'none';
   let catCands: Pattern[] = [];
+  let chosen: StageFilter | null = null;
   for (const stage of stages(walletId, keyExactVal, keyMerchantVal)) {
     const found = model.categoryPatterns.filter(stage.filter);
     if (found.length) {
@@ -260,7 +390,6 @@ function evaluate(tx: Transaction, model: ClassifierModel, walletId: string): Sc
     }
   }
 
-  const txKind = amountKind(amount);
   const perCat = new Map<string, { score: number; count: number }>();
   let total = 0;
   for (const p of catCands) {
@@ -278,7 +407,7 @@ function evaluate(tx: Transaction, model: ClassifierModel, walletId: string): Sc
     perCat.set(p.target, entry);
     total += score;
   }
-  const ranked = [...perCat.entries()]
+  let ranked = [...perCat.entries()]
     .map(([target, { score, count }]) => ({ target, score, count }))
     .sort((a, b) => b.score - a.score);
 
@@ -293,17 +422,51 @@ function evaluate(tx: Transaction, model: ClassifierModel, walletId: string): Sc
     fraction: keyCount > 0 ? count / keyCount : 0,
   }));
 
+  let layer: 0 | 1 | 2 = 0;
+  let winner: string | undefined;
+  let confidence = 0;
+  let uncertain = false;
+  let effectiveThreshold = threshold;
+  let simByPattern: Map<Pattern, number> | undefined;
+
+  if (ranked.length) {
+    layer = 1;
+    winner = ranked[0].target;
+    confidence = total > 0 ? ranked[0].score / total : 0;
+    uncertain = confidence < threshold;
+  } else {
+    // ── Layer 2: weighted-token fallback ──
+    const l2 = weightedFallback(tx.note, model, walletId, txKind);
+    if (l2) {
+      layer = 2;
+      stageName = l2.stage;
+      ranked = l2.ranked;
+      total = l2.ranked.reduce((s, r) => s + r.score, 0);
+      catCands = l2.matched;
+      simByPattern = l2.sim;
+      winner = ranked[0].target;
+      confidence = ranked[0].score; // = weighted-Jaccard similarity
+      effectiveThreshold = MIN_WEIGHTED_SIM;
+      uncertain = confidence < MIN_WEIGHTED_SIM;
+    }
+  }
+
   return {
     keyExact: keyExactVal,
     keyMerchant: keyMerchantVal,
     amount,
     stage: stageName,
-    chosen,
     catCands,
     ranked,
     total,
     keyCount,
     labelDetail,
+    layer,
+    winner,
+    confidence,
+    uncertain,
+    threshold: effectiveThreshold,
+    simByPattern,
   };
 }
 
@@ -313,19 +476,14 @@ export function classifyWithModel(
   walletId: string,
   threshold: number = CONFIDENCE_THRESHOLD,
 ): ClassifyOutcome {
-  const ev = evaluate(tx, model, walletId);
-  if (!ev.chosen) return { labels: [], confidence: 0, uncertain: false, stage: 'none', alternatives: [] };
-
-  const winner = ev.ranked[0];
-  const confidence = ev.total > 0 ? winner.score / ev.total : 0;
-  const uncertain = confidence < threshold;
+  const ev = evaluate(tx, model, walletId, threshold);
   const labels = ev.labelDetail.filter((l) => l.fraction >= LABEL_THRESHOLD).map((l) => l.label);
 
   return {
-    category: uncertain ? undefined : winner.target,
+    category: ev.uncertain || !ev.winner ? undefined : ev.winner,
     labels,
-    confidence,
-    uncertain,
+    confidence: ev.confidence,
+    uncertain: ev.uncertain,
     stage: ev.stage,
     alternatives: ev.ranked.slice(0, 4).map((r) => ({ target: r.target, score: r.score })),
   };
@@ -382,13 +540,16 @@ export function explainClassification(
   walletId: string,
   threshold: number = CONFIDENCE_THRESHOLD,
 ): Explanation {
-  const ev = evaluate(tx, model, walletId);
-  const winner = ev.ranked[0];
-  const confidence = ev.total > 0 && winner ? winner.score / ev.total : 0;
+  const ev = evaluate(tx, model, walletId, threshold);
 
   const txKind = amountKind(ev.amount);
   const matched = ev.catCands
     .map((p) => {
+      if (ev.layer === 2) {
+        // Layer 2: "closeness"/"score" columns show the weighted-token similarity.
+        const sim = ev.simByPattern?.get(p) ?? 0;
+        return { walletId: p.walletId, target: p.target, count: p.count, amounts: p.amounts, closeness: sim, contribution: sim, excluded: false };
+      }
       const closeness = p.amounts.length ? Math.max(...p.amounts.map((a) => amountCloseness(ev.amount, a))) : 0;
       const pk = patternKind(p);
       const excluded = !!txKind && !p.target.startsWith(TRANSFER_PREFIX) && !!pk && pk !== txKind;
@@ -419,10 +580,10 @@ export function explainClassification(
       share: ev.total > 0 ? r.score / ev.total : 0,
     })),
     keyCount: ev.keyCount,
-    winner: winner?.target,
-    confidence,
-    uncertain: confidence < threshold,
-    threshold,
+    winner: ev.winner,
+    confidence: ev.confidence,
+    uncertain: ev.uncertain,
+    threshold: ev.threshold,
     labels: ev.labelDetail.map((l) => ({
       label: l.label,
       count: l.count,
