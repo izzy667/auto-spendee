@@ -309,20 +309,27 @@ interface Scored {
   simByPattern?: Map<Pattern, number>;
 }
 
+/** Weighted-token scoring for one scope (wallet or global). */
+interface WeightedRank {
+  ranked: { target: string; score: number; count: number }[];
+  sim: Map<Pattern, number>;
+}
+
 /**
- * Layer 2 — weighted-token fallback. Runs only when Layer 1 (exact/merchant key
- * equality) yields no ranked category. Scores each category by the best
- * weighted-Jaccard overlap between the note's ≥3-char tokens and a pattern's
- * merchant tokens, weighting each token by **category spread** (a token confined
- * to few categories counts a lot; boilerplate spread across many counts little),
- * so it is immune to how frequently a merchant occurs. Wallet-first.
+ * Shared Layer-2 scoring core used by both the production fallback and the debug
+ * diagnostic: weighted-Jaccard overlap between the note's ≥3-char tokens and each
+ * pattern's merchant tokens, weighting each token by **category spread** (a token
+ * confined to few categories counts a lot; boilerplate spread across many counts
+ * little), so it is immune to how frequently a merchant occurs. NO gate is applied
+ * here — callers decide. Both wallet and global scopes are computed. Returns null
+ * only when the note has no usable tokens.
  */
-function weightedFallback(
+function computeWeighted(
   note: string,
   model: ClassifierModel,
   walletId: string,
   txKind: CategoryKind | null,
-): { stage: string; ranked: { target: string; score: number; count: number }[]; matched: Pattern[]; sim: Map<Pattern, number> } | null {
+): { noteToks: string[]; weightOf: (t: string) => number; wallet: WeightedRank; global: WeightedRank } | null {
   const noteToks = [...new Set(noteTokens(note, 3))];
   if (!noteToks.length) return null;
   const categoryCount = new Set(model.categoryPatterns.map((p) => p.target)).size || 1;
@@ -344,7 +351,7 @@ function weightedFallback(
     return union > 0 ? inter / union : 0;
   };
 
-  const rank = (patterns: Pattern[]) => {
+  const rank = (patterns: Pattern[]): WeightedRank => {
     const per = new Map<string, { score: number; count: number }>();
     const sim = new Map<Pattern, number>();
     for (const p of patterns) {
@@ -366,7 +373,29 @@ function weightedFallback(
     return { ranked, sim };
   };
 
-  const finalize = (stage: string, r: { ranked: { target: string; score: number; count: number }[]; sim: Map<Pattern, number> }) => ({
+  return {
+    noteToks,
+    weightOf: weight,
+    wallet: rank(model.categoryPatterns.filter((p) => p.walletId === walletId)),
+    global: rank(model.categoryPatterns),
+  };
+}
+
+/**
+ * Layer 2 — weighted-token fallback. Runs only when Layer 1 (exact/merchant key
+ * equality) yields no ranked category. Wallet-first, gated at MIN_WEIGHTED_SIM:
+ * below the gate it returns null (discarding all candidates), so nothing is
+ * proposed on a weak overlap.
+ */
+function weightedFallback(
+  note: string,
+  model: ClassifierModel,
+  walletId: string,
+  txKind: CategoryKind | null,
+): { stage: string; ranked: { target: string; score: number; count: number }[]; matched: Pattern[]; sim: Map<Pattern, number> } | null {
+  const w = computeWeighted(note, model, walletId, txKind);
+  if (!w) return null;
+  const finalize = (stage: string, r: WeightedRank) => ({
     stage,
     ranked: r.ranked,
     // Evidence for the debug UI: top overlapping patterns by similarity.
@@ -375,11 +404,47 @@ function weightedFallback(
   });
 
   // Wallet-first, then all wallets.
-  const wallet = rank(model.categoryPatterns.filter((p) => p.walletId === walletId));
-  if (wallet.ranked[0] && wallet.ranked[0].score >= MIN_WEIGHTED_SIM) return finalize('weighted (wallet)', wallet);
-  const global = rank(model.categoryPatterns);
-  if (global.ranked[0] && global.ranked[0].score >= MIN_WEIGHTED_SIM) return finalize('weighted (global)', global);
+  if (w.wallet.ranked[0] && w.wallet.ranked[0].score >= MIN_WEIGHTED_SIM) return finalize('weighted (wallet)', w.wallet);
+  if (w.global.ranked[0] && w.global.ranked[0].score >= MIN_WEIGHTED_SIM) return finalize('weighted (global)', w.global);
   return null;
+}
+
+/**
+ * Debug-only: the full Layer-2 picture WITHOUT the gate — every overlapping
+ * candidate with its exact weighted similarity, the note tokens with their
+ * category-spread weights, and whether the best candidate would clear the gate.
+ * Reveals near-misses that the production fallback discards. Never influences
+ * classification; consumed solely by explainClassification.
+ */
+export function weightedDiagnostic(
+  note: string,
+  model: ClassifierModel,
+  walletId: string,
+  txKind: CategoryKind | null,
+): Layer2Diagnostic | null {
+  const w = computeWeighted(note, model, walletId, txKind);
+  if (!w) return null;
+  const candidates: Layer2Candidate[] = [...w.global.sim.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([p, similarity]) => ({
+      walletId: p.walletId,
+      sameWallet: p.walletId === walletId,
+      target: p.target,
+      count: p.count,
+      keyMerchant: p.keyMerchant,
+      similarity,
+    }));
+  const walletTop = w.wallet.ranked[0]?.score ?? null;
+  const globalTop = w.global.ranked[0]?.score ?? null;
+  return {
+    gate: MIN_WEIGHTED_SIM,
+    noteTokens: w.noteToks.map((t) => ({ token: t, weight: w.weightOf(t) })),
+    walletTop,
+    globalTop,
+    passed: (walletTop ?? 0) >= MIN_WEIGHTED_SIM || (globalTop ?? 0) >= MIN_WEIGHTED_SIM,
+    candidates,
+  };
 }
 
 /** Shared scoring core used by both classifyWithModel and explainClassification. */
@@ -529,6 +594,32 @@ export interface LabelReason {
   proposed: boolean;
 }
 
+/** One Layer-2 candidate as seen by the debug diagnostic (may be below the gate). */
+export interface Layer2Candidate {
+  walletId: string;
+  sameWallet: boolean;
+  target: string;
+  count: number;
+  keyMerchant: string;
+  similarity: number;
+}
+
+/** Debug-only view of what the Layer-2 weighted fallback saw when it ran. */
+export interface Layer2Diagnostic {
+  /** The similarity a candidate must reach for Layer 2 to fire (MIN_WEIGHTED_SIM). */
+  gate: number;
+  /** The note's ≥3-char tokens with their category-spread weights. */
+  noteTokens: { token: string; weight: number }[];
+  /** Best weighted similarity within the current wallet (null if no candidate). */
+  walletTop: number | null;
+  /** Best weighted similarity across all wallets (null if no candidate). */
+  globalTop: number | null;
+  /** Whether the best candidate cleared the gate (i.e., Layer 2 fired a suggestion). */
+  passed: boolean;
+  /** Top overlapping candidates by similarity — INCLUDING sub-gate near-misses. */
+  candidates: Layer2Candidate[];
+}
+
 export interface Explanation {
   note: string;
   amount: number;
@@ -544,6 +635,9 @@ export interface Explanation {
   uncertain: boolean;
   threshold: number;
   labels: LabelReason[];
+  /** Debug-only: the Layer-2 weighted-fallback diagnostic, present when Layer 2 ran
+   *  (i.e., Layer 1 found no key match). Reveals sub-gate near-misses. */
+  layer2?: Layer2Diagnostic;
 }
 
 /** Full, human-readable reasoning behind a classification — powers the debug UI. */
@@ -556,6 +650,9 @@ export function explainClassification(
   const ev = evaluate(tx, model, walletId, threshold);
 
   const txKind = amountKind(ev.amount);
+  // Layer 2 runs only when Layer 1 yields no key match (ev.layer !== 1). Attach its
+  // full, ungated diagnostic for the debug view — this never affects classification.
+  const layer2 = ev.layer !== 1 ? (weightedDiagnostic(tx.note, model, walletId, txKind) ?? undefined) : undefined;
   const matched = ev.catCands
     .map((p) => {
       if (ev.layer === 2) {
@@ -603,6 +700,7 @@ export function explainClassification(
       fraction: l.fraction,
       proposed: l.fraction >= LABEL_THRESHOLD,
     })),
+    layer2,
   };
 }
 
