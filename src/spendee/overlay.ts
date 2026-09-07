@@ -8,6 +8,7 @@
 // skips anything under that marker (see cellsOf), so the overlay never affects
 // extraction, learning, or editing.
 
+import { ruleSuggestion, type Rule } from './classify';
 import { directText, normalize } from './dom';
 import { collectTransactionRows } from './extract';
 import {
@@ -16,7 +17,9 @@ import {
   explainClassification,
   outcomeToChange,
   type ClassifierModel,
+  type ClassifyOutcome,
 } from './learn';
+import type { TxChange } from './types';
 import { currentWalletId, isTransactionsPage } from './messages';
 import {
   makeSuggestion,
@@ -36,6 +39,7 @@ const MARK = 'data-auto-spendee';
 
 let model: ClassifierModel = emptyModel();
 let settings: Settings = defaultSettings();
+let rules: Rule[] = [];
 let approvedKeys = new Set<string>();
 let declinedKeys = new Set<string>();
 let dismissedKeys = new Set<string>();
@@ -208,10 +212,60 @@ function debugButton(): HTMLElement {
   return glyphButton('debug', '?', 'Why did the classifier choose this?', 'background:#fff;color:#6b7280;border:1px solid rgba(107,114,128,0.45);');
 }
 
+/** A small "rule" tag marking suggestions that come from a manual rule. */
+function ruleTag(description?: string): HTMLElement {
+  const tag = document.createElement('span');
+  tag.setAttribute(MARK, 'ruletag');
+  tag.textContent = 'rule';
+  tag.title = description ? `Manual rule: ${description}` : 'Suggested by a manual rule (overrides the learned classifier)';
+  tag.style.cssText =
+    'font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;padding:1px 5px;border-radius:6px;background:rgba(99,102,241,0.14);color:#4f46e5;flex:0 0 auto;';
+  return tag;
+}
+
+/** The colour of the active blocks for a given confidence: grey at 50% or below,
+ *  pure green reserved for 100%, and orange→yellow→lime shades in between. */
+function confidenceColor(c: number): string {
+  if (c <= 0.5) return '#9ca3af'; // grey — low confidence, no encouragement
+  if (c >= 1) return '#22c55e'; // green only at a perfect 100%
+  const t = (c - 0.5) / 0.5; // 0..1 across the 50%→100% band
+  const hue = 30 + t * 80; // orange (30°) → lime (110°); true green stays reserved for 100%
+  return `hsl(${Math.round(hue)}, 80%, 45%)`;
+}
+
+/** A 4px confidence meter for the top of the category box: ten blocks of 10% each.
+ *  `floor(confidence*10)` blocks are filled (a full row only at 100%) and coloured
+ *  by `confidenceColor`; the rest are a flat track. Stretches to the box's inner
+ *  width (minus padding). */
+function confidenceBar(confidence: number): HTMLElement {
+  const c = Math.max(0, Math.min(1, confidence));
+  const active = Math.floor(c * 10 + 1e-9);
+  const color = confidenceColor(c);
+  const bar = document.createElement('div');
+  bar.setAttribute(MARK, 'confbar');
+  bar.title = `Confidence ${Math.round(c * 100)}%`;
+  bar.style.cssText = 'display:flex;gap:2px;height:4px;flex:0 0 auto;margin-top:1px;margin-bottom:2px;';
+  for (let i = 0; i < 10; i += 1) {
+    const cell = document.createElement('div');
+    cell.style.cssText = `flex:1 1 0;border-radius:1px;background:${i < active ? color : 'rgba(107,114,128,0.2)'};`;
+    bar.append(cell);
+  }
+  return bar;
+}
+
+/** The suggested change for a transaction: a matching manual rule (Layer 0)
+ *  overrides the learned classifier; otherwise the model decides. */
+function suggestFor(tx: Transaction): { change: TxChange | null; source: 'rule' | 'model'; rule?: string; outcome?: ClassifyOutcome } {
+  const ruled = ruleSuggestion(tx, rules);
+  if (ruled) return { change: ruled.change, source: 'rule', rule: ruled.rule.description };
+  const outcome = classifyWithModel(tx, model, currentWallet ?? '', settings.categorizationThreshold);
+  return { change: outcomeToChange(tx, outcome), source: 'model', outcome };
+}
+
 /** Category column: category/transfer pill on the first line, its buttons on a new line. */
 function makeCategoryBadge(tx: Transaction): HTMLElement {
-  const outcome = classifyWithModel(tx, model, currentWallet ?? '', settings.categorizationThreshold);
-  const change = outcomeToChange(tx, outcome);
+  const s = suggestFor(tx);
+  const change = s.change;
   // With transfer categorization off, a proposed transfer is neither shown nor
   // actionable (and never gets processed).
   const suppressedTransfer = !!change?.transfer && !settings.transferCategorization;
@@ -234,7 +288,10 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
     badge.dataset.asTransfer = change?.transfer ? '1' : '';
     head.append(pillText('category', value, state));
     const actions = buttonGroup(state);
-    actions.append(debugButton()); // ? shares the buttons line
+    if (s.source === 'model') actions.append(debugButton()); // ? shares the buttons line
+    if (s.source === 'rule') actions.append(ruleTag(s.rule)); // "rule" tag shares the buttons line
+    // Confidence meter on top — only the model carries a confidence (rules are deterministic).
+    if (s.source === 'model' && s.outcome) badge.append(confidenceBar(s.outcome.confidence));
     badge.append(head, actions);
   } else {
     const text = document.createElement('span');
@@ -243,7 +300,12 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
       text.textContent = 'transfer (off)';
       text.title = 'Transfer categorization is disabled in Configuration';
       head.append(text, debugButton());
-    } else if (outcome.category !== undefined) {
+    } else if (s.source === 'rule') {
+      // A manual rule matches but the transaction already satisfies it.
+      text.textContent = 'matches';
+      text.title = 'A manual rule matches; nothing to change';
+      head.append(text, ruleTag(s.rule));
+    } else if (s.outcome?.category !== undefined) {
       // Classifier agrees with the current category — a good training example.
       text.textContent = 'matches';
       text.title = 'Classifier agrees with the current category';
@@ -267,6 +329,12 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
         text.style.fontWeight = '700';
       }
       head.append(text, trashButton(dismissed), debugButton());
+      // Below-threshold match → category fell to "none", but we still have classifier
+      // evidence: show the confidence meter. A truly novel note (no precedent,
+      // stage "none") has no data to meter, so it gets no bar.
+      if (s.source === 'model' && s.outcome && s.outcome.stage !== 'none') {
+        badge.append(confidenceBar(s.outcome.confidence));
+      }
     }
     badge.append(head);
   }
@@ -275,8 +343,7 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
 
 /** Note column: one pill (+ its buttons) per suggested label. */
 function makeLabelsBadge(tx: Transaction): HTMLElement | null {
-  const outcome = classifyWithModel(tx, model, currentWallet ?? '', settings.categorizationThreshold);
-  const change = outcomeToChange(tx, outcome);
+  const { change } = suggestFor(tx);
   const txKey = txKeyFor(tx);
   const labels = change?.labels ?? [];
   if (labels.length === 0) return null;
@@ -372,13 +439,15 @@ async function autoApprove(rows: { element: HTMLElement; transaction: Transactio
   if (!currentWallet) return;
   const additions: { element: HTMLElement; transaction: Transaction; suggestion: Suggestion }[] = [];
   for (const { element, transaction } of rows) {
-    const outcome = classifyWithModel(transaction, model, currentWallet, settings.categorizationThreshold);
-    const change = outcomeToChange(transaction, outcome);
+    const s = suggestFor(transaction);
+    const change = s.change;
     if (!change) continue;
     if (change.transfer && !settings.transferCategorization) continue;
     const value = change.transfer ? change.transfer.toWallet : change.category;
     if (!value) continue; // labels are never auto-approved
-    if (outcome.confidence < settings.autoApproveThreshold) continue;
+    // A matching manual rule is deterministic (Layer 0) → always eligible; the model
+    // must clear the auto-approve threshold.
+    if (s.source === 'model' && (!s.outcome || s.outcome.confidence < settings.autoApproveThreshold)) continue;
     const key = suggestionKey(txKeyFor(transaction), 'category', value);
     if (approvedKeys.has(key) || declinedKeys.has(key) || dismissedKeys.has(key)) continue;
     const suggestion = makeSuggestion(
@@ -461,9 +530,11 @@ async function refreshFromStore(): Promise<{ modelChanged: boolean; settingsChan
     store.model.learnedAt !== model.learnedAt ||
     store.model.categoryPatterns.length !== model.categoryPatterns.length ||
     store.model.labelPatterns.length !== model.labelPatterns.length;
-  const settingsChanged = JSON.stringify(store.settings) !== JSON.stringify(settings);
+  const settingsChanged =
+    JSON.stringify(store.settings) !== JSON.stringify(settings) || JSON.stringify(store.rules) !== JSON.stringify(rules);
   model = store.model;
   settings = store.settings;
+  rules = store.rules;
   approvedKeys = new Set(store.approved.map((i) => i.key));
   declinedKeys = new Set(store.declined.map((i) => i.key));
   dismissedKeys = new Set(store.dismissed);

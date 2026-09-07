@@ -136,6 +136,8 @@
       .pat-scroll td, .pat-scroll th { padding: 6px 10px; }
       .pat-scroll tbody tr[data-note] { cursor: pointer; }
       .pat-scroll tbody tr[data-note]:hover { background: var(--brand-soft); }
+      .pat-del { background: transparent; border: 0; box-shadow: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 0 6px; }
+      .pat-del:hover { color: var(--danger); transform: none; filter: none; }
 
       /* Classifier tester */
       .check-box { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
@@ -172,6 +174,7 @@
       <button data-tab="labels">Labels</button>
       <button data-tab="wallets">Wallets</button>
       <button data-tab="model">Model</button>
+      <button data-tab="rules">Rules</button>
       <button data-tab="tuning">Tuning</button>
       <button data-tab="danger">Danger zone</button>
     </nav>
@@ -238,20 +241,26 @@
     </section>
 
     <section id="tab-rules">
-      <h2>Automation rules <span class="count" id="rule-count"></span></h2>
-      <p class="muted">Rules map a transaction (by its note) to a category and/or labels. Applied top-to-bottom; the first match wins.</p>
+      <h2>Manual rules <span class="count" id="rule-count"></span></h2>
+      <p class="muted">
+        Manual rules <b>override the learned classifier</b>: when a rule matches a transaction (by its note),
+        its category / labels win over the model on the page — shown there with a small <b>“rule”</b> tag, then
+        approved &amp; applied like any suggestion. Evaluated top-to-bottom; the first matching rule wins.
+      </p>
       <div id="rules"></div>
       <h2>Add a rule</h2>
       <form class="rule" id="rule-form">
         <label>Description<input type="text" name="description" placeholder="e.g. iFirma → Koszty firmy" /></label>
         <label>Note contains<input type="text" name="noteContains" placeholder="ifirma.pl" /></label>
         <label>Note matches (regex)<input type="text" name="notePattern" placeholder="optional" /></label>
-        <label>Set category<input type="text" name="setCategory" placeholder="Koszty firmy" /></label>
+        <label>Set category<input type="text" name="setCategory" list="dl-categories" placeholder="Koszty firmy" /></label>
         <label>Add labels (comma-separated)<input type="text" name="addLabels" placeholder="Pudełka, Paliwo" /></label>
-        <label>Set transfer to wallet<input type="text" name="setTransferTo" placeholder="mBank Wspólne" /></label>
+        <label>Set transfer to wallet<input type="text" name="setTransferTo" list="dl-wallets" placeholder="mBank Wspólne" /></label>
         <label class="row-check"><input type="checkbox" name="onlyUncategorized" /> Only uncategorized</label>
         <div class="actions"><button type="submit">Add rule</button></div>
       </form>
+      <datalist id="dl-categories"></datalist>
+      <datalist id="dl-wallets"></datalist>
     </section>
 
     <section id="tab-model">

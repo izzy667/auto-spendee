@@ -7,6 +7,7 @@ import {
   forgetWallet,
   mergeModels,
   reinforceModel,
+  removePattern,
   type ClassifierModel,
   type Explanation,
 } from './spendee/learn';
@@ -174,40 +175,56 @@ function openPatternsModal(walletId: string): void {
   const model = currentModel;
   closePatternsModal();
   const name = walletNames.get(walletId) ?? walletId;
-  const row = (target: string, keyExact: string, count: number, amounts: number[]) => {
+  const row = (kind: 'category' | 'label', target: string, keyExact: string, count: number, amounts: number[]) => {
     const sum = amounts.reduce((a, b) => a + b, 0);
-    const kind = sum > 0 ? 'income' : sum < 0 ? 'expense' : '';
-    const tag = kind ? ` <span class="kind-tag ${kind}">${kind}</span>` : '';
+    const sign = sum > 0 ? 'income' : sum < 0 ? 'expense' : '';
+    const tag = sign ? ` <span class="kind-tag ${sign}">${sign}</span>` : '';
     const search = escapeHtml(`${keyExact} ${target}`.toLowerCase());
     const sample = amounts.find((a) => Number.isFinite(a));
     const dataAmount = sample !== undefined ? String(sample) : '';
-    return `<tr data-search="${search}" data-note="${escapeHtml(keyExact)}" data-amount="${escapeHtml(dataAmount)}"><td>${escapeHtml(target)}${tag}</td><td class="muted">${escapeHtml(keyExact)}</td><td style="text-align:right">${count}</td></tr>`;
+    const del = `<button class="pat-del" title="Delete this pattern" data-del-kind="${kind}" data-del-key="${escapeHtml(keyExact)}" data-del-target="${escapeHtml(target)}">×</button>`;
+    return `<tr data-search="${search}" data-note="${escapeHtml(keyExact)}" data-amount="${escapeHtml(dataAmount)}"><td>${escapeHtml(target)}${tag}</td><td class="muted">${escapeHtml(keyExact)}</td><td style="text-align:right">${count}</td><td style="text-align:right">${del}</td></tr>`;
   };
-  const rowsFor = (patterns: typeof model.categoryPatterns) =>
+  const rowsFor = (patterns: typeof model.categoryPatterns, kind: 'category' | 'label') =>
     patterns
       .filter((p) => p.walletId === walletId)
       .sort((a, b) => b.count - a.count)
-      .map((p) => row(p.target, p.keyExact, p.count, p.amounts))
+      .map((p) => row(kind, p.target, p.keyExact, p.count, p.amounts))
       .join('');
-  const cats = rowsFor(model.categoryPatterns);
-  const labs = rowsFor(model.labelPatterns);
+  const cats = rowsFor(model.categoryPatterns, 'category');
+  const labs = rowsFor(model.labelPatterns, 'label');
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
   backdrop.dataset.patternsModal = '1';
   backdrop.innerHTML = `<div class="modal">
     <div class="modal-head"><h3>Patterns — ${escapeHtml(name)}</h3><button class="modal-close" title="Close">×</button></div>
-    <div class="muted" style="font-size:12px;">Click a pattern to load it into the tester (context: ${escapeHtml(name)}) and run it.</div>
+    <div class="muted" style="font-size:12px;">Click a row to test it; click × to delete a single pattern.</div>
     <input class="filter" placeholder="Filter by note key or category…" />
-    <div class="pat-scroll"><table><thead><tr><th>Category</th><th>Note key (keyExact)</th><th style="text-align:right">Count</th></tr></thead><tbody>${cats || '<tr><td colspan="3" class="muted">no category patterns</td></tr>'}</tbody></table></div>
+    <div class="pat-scroll"><table><thead><tr><th>Category</th><th>Note key (keyExact)</th><th style="text-align:right">Count</th><th></th></tr></thead><tbody>${cats || '<tr><td colspan="4" class="muted">no category patterns</td></tr>'}</tbody></table></div>
     <h4 style="font-size:12px;margin:14px 0 4px;">Label patterns</h4>
-    <div class="pat-scroll"><table><thead><tr><th>Label</th><th>Note key (keyExact)</th><th style="text-align:right">Count</th></tr></thead><tbody>${labs || '<tr><td colspan="3" class="muted">no label patterns</td></tr>'}</tbody></table></div>
+    <div class="pat-scroll"><table><thead><tr><th>Label</th><th>Note key (keyExact)</th><th style="text-align:right">Count</th><th></th></tr></thead><tbody>${labs || '<tr><td colspan="4" class="muted">no label patterns</td></tr>'}</tbody></table></div>
   </div>`;
 
   backdrop.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     if (t === backdrop || t.closest('.modal-close')) {
       closePatternsModal();
+      return;
+    }
+    // Delete a single pattern.
+    const del = t.closest('button[data-del-target]') as HTMLElement | null;
+    if (del && currentModel) {
+      const next = removePattern(currentModel, {
+        kind: del.dataset.delKind as 'category' | 'label',
+        walletId,
+        keyExact: del.dataset.delKey ?? '',
+        target: del.dataset.delTarget ?? '',
+      });
+      void saveModel(next).then(() => {
+        renderModel(next);
+        openPatternsModal(walletId);
+      });
       return;
     }
     const prow = t.closest('tr[data-note]') as HTMLElement | null;
@@ -369,6 +386,10 @@ async function load(): Promise<void> {
   availableLabels = [
     ...new Set([...store.catalog.labels.map((l) => l.name), ...store.model.labelPatterns.map((p) => p.target)]),
   ].sort((a, b) => a.localeCompare(b));
+  const dlCat = $('dl-categories');
+  if (dlCat) dlCat.innerHTML = availableCategories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join('');
+  const dlWal = $('dl-wallets');
+  if (dlWal) dlWal.innerHTML = [...walletNames.values()].map((n) => `<option value="${escapeHtml(n)}"></option>`).join('');
   renderConfig(settings);
   renderCatalog(store.catalog);
   renderRules(rules);

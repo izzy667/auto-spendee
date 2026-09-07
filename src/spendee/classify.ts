@@ -98,6 +98,19 @@ function changeFor(tx: Transaction, rule: Rule): TxChange | null {
   return meaningful ? change : null;
 }
 
+/**
+ * The first enabled rule that *matches* the transaction, with the change it would
+ * make (null when the transaction already satisfies it). Returns null if no rule
+ * matches. A matching rule governs the transaction — it overrides the learned
+ * classifier even when nothing needs changing.
+ */
+export function ruleSuggestion(tx: Transaction, rules: Rule[]): { rule: Rule; change: TxChange | null } | null {
+  for (const rule of rules) {
+    if (matchRule(tx, rule)) return { rule, change: changeFor(tx, rule) };
+  }
+  return null;
+}
+
 /** Classify one transaction: the first enabled matching rule that changes something. */
 export function classifyTransaction(tx: Transaction, rules: Rule[]): ClassifyResult | null {
   for (const rule of rules) {

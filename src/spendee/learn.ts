@@ -174,6 +174,19 @@ export function learnModel(
   };
 }
 
+/** Remove a single learned pattern (category or label) by identity. Immutable.
+ *  A pattern is uniquely identified by (walletId, keyExact, target). */
+export function removePattern(
+  model: ClassifierModel,
+  spec: { kind: 'category' | 'label'; walletId: string; keyExact: string; target: string },
+): ClassifierModel {
+  const match = (p: Pattern) =>
+    p.walletId === spec.walletId && p.keyExact === spec.keyExact && p.target === spec.target;
+  const categoryPatterns = spec.kind === 'category' ? model.categoryPatterns.filter((p) => !match(p)) : model.categoryPatterns;
+  const labelPatterns = spec.kind === 'label' ? model.labelPatterns.filter((p) => !match(p)) : model.labelPatterns;
+  return { ...model, categoryPatterns, labelPatterns, tokenCategoryFreq: computeTokenCategoryFreq(categoryPatterns) };
+}
+
 /** Remove all learned patterns for one wallet from the model. Immutable. */
 export function forgetWallet(model: ClassifierModel, walletId: string): ClassifierModel {
   const categoryPatterns = model.categoryPatterns.filter((p) => p.walletId !== walletId);
