@@ -32,7 +32,7 @@ import {
 } from './review';
 import { defaultSettings, type Settings } from './settings';
 import { getStore, setStore } from './storage';
-import type { Transaction } from './types';
+import { involvesTransfer, type Transaction } from './types';
 import { closeDebugPanel, showDebugPanel } from './debug-panel';
 
 const MARK = 'data-auto-spendee';
@@ -266,9 +266,8 @@ function suggestFor(tx: Transaction): { change: TxChange | null; source: 'rule' 
 function makeCategoryBadge(tx: Transaction): HTMLElement {
   const s = suggestFor(tx);
   const change = s.change;
-  // With transfer categorization off, a proposed transfer is neither shown nor
-  // actionable (and never gets processed).
-  const suppressedTransfer = !!change?.transfer && !settings.transferCategorization;
+  // With transfer categorization off, nothing that creates or edits a transfer is shown.
+  const suppressedTransfer = !settings.transferCategorization && involvesTransfer(tx, change);
 
   const badge = document.createElement('div');
   badge.setAttribute(MARK, 'badge');
@@ -442,7 +441,7 @@ async function autoApprove(rows: { element: HTMLElement; transaction: Transactio
     const s = suggestFor(transaction);
     const change = s.change;
     if (!change) continue;
-    if (change.transfer && !settings.transferCategorization) continue;
+    if (!settings.transferCategorization && involvesTransfer(transaction, change)) continue;
     const value = change.transfer ? change.transfer.toWallet : change.category;
     if (!value) continue; // labels are never auto-approved
     // A matching manual rule is deterministic (Layer 0) → always eligible; the model

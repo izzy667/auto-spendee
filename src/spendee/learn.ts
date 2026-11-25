@@ -5,7 +5,7 @@
 
 import { normalize } from './dom';
 import { amountCloseness, keyExact, keyMerchant, noteTokens, parseAmount } from './features';
-import type { Transaction, TxChange, TxFingerprint } from './types';
+import { isTransferTx, type Transaction, type TxChange, type TxFingerprint } from './types';
 
 /** A weighted piece of evidence: "on wallet W, notes like K were target T". */
 export interface Pattern {
@@ -727,7 +727,8 @@ export function outcomeToChange(tx: Transaction, outcome: ClassifyOutcome): TxCh
       meaningful = true;
     }
   }
-  if (!change.transfer) {
+  // Transfers carry no labels in Spendee.
+  if (!change.transfer && !isTransferTx(tx)) {
     const current = new Set(tx.labels.map((l) => normalize(l)));
     const missing = outcome.labels.filter((l) => !current.has(normalize(l)));
     if (missing.length) {

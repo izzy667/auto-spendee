@@ -42,3 +42,12 @@ export interface TxChange {
 
 /** Synthetic category id used for transfer transactions (they have no icon id). */
 export const TRANSFER_CATEGORY_ID = 'transfer';
+
+export function isTransferTx(tx: Pick<Transaction, 'categoryId'> | undefined): boolean {
+  return tx?.categoryId === TRANSFER_CATEGORY_ID;
+}
+
+/** A change that creates a transfer or touches an existing one — gated by the transfer setting. */
+export function involvesTransfer(tx: Pick<Transaction, 'categoryId'> | undefined, change: TxChange | null | undefined): boolean {
+  return !!change?.transfer || isTransferTx(tx);
+}

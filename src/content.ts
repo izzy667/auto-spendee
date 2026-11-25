@@ -35,6 +35,7 @@ import {
   txKeyOf,
 } from './spendee/review';
 import { getModel, getRules, getStore, saveCatalog, saveModel, setStore } from './spendee/storage';
+import { involvesTransfer } from './spendee/types';
 
 console.log('[Auto Spendee] Content script loaded on', location.href);
 
@@ -202,8 +203,7 @@ chrome.runtime.onMessage.addListener(
                   done.add(txKey);
                   continue;
                 }
-                // Respect the transfer-categorization setting: never apply a transfer.
-                if (residual.transfer && !store.settings.transferCategorization) continue;
+                if (!store.settings.transferCategorization && involvesTransfer(currentTx(txKey), residual)) continue;
                 let result = await applyChange(residual);
                 // A "nothing changed / timed out" failure during a batch is often a
                 // false negative: the edit did land but our in-editor detection

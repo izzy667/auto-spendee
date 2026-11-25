@@ -4,7 +4,7 @@
 // classifier can later implement the same `planChanges` contract as a fallback.
 
 import { normalize } from './dom';
-import type { Transaction, TxChange, TxFingerprint } from './types';
+import { isTransferTx, type Transaction, type TxChange, type TxFingerprint } from './types';
 
 /** A single automation rule ("schema"). The first matching enabled rule wins. */
 export interface Rule {
@@ -86,7 +86,7 @@ function changeFor(tx: Transaction, rule: Rule): TxChange | null {
     change.category = rule.setCategory;
     meaningful = true;
   }
-  if (rule.addLabels && rule.addLabels.length > 0) {
+  if (rule.addLabels && rule.addLabels.length > 0 && !isTransferTx(tx)) {
     const current = new Set(tx.labels.map((l) => normalize(l)));
     const missing = rule.addLabels.filter((l) => !current.has(normalize(l)));
     if (missing.length > 0) {
