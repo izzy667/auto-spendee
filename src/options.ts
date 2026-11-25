@@ -15,6 +15,7 @@ import { groupByTransaction, makeSuggestion, upsertSuggestion, type Suggestion }
 import { defaultSettings, normalizeSettings, type Settings } from './spendee/settings';
 import type { Transaction } from './spendee/types';
 import { clearAllData, getModel, getStore, saveModel, saveRules, saveSettings, setStore } from './spendee/storage';
+import { buildIgnoredExport, mergeIgnored, parseIgnoredImport, renderIgnoredTable } from './ui/ignored-tab';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null;
 
@@ -355,6 +356,64 @@ function initRetraining(): void {
   });
 }
 
+// ── Ignored (dismissed suggestion keys) ──
+function renderIgnored(keys: readonly string[]): void {
+  $('ignored-count')!.textContent = String(keys.length);
+  const el = $('ignored');
+  if (el) el.innerHTML = renderIgnoredTable(keys, walletNames, escapeHtml);
+  applyIgnoredFilter();
+}
+
+function applyIgnoredFilter(): void {
+  const term = ($<HTMLInputElement>('ignored-search')?.value ?? '').toLowerCase().trim();
+  $('ignored')?.querySelectorAll<HTMLElement>('tr[data-search]').forEach((r) => {
+    r.style.display = !term || (r.dataset.search ?? '').includes(term) ? '' : 'none';
+  });
+}
+
+async function saveDismissed(dismissed: string[]): Promise<void> {
+  const store = await getStore();
+  await setStore({ ...store, dismissed });
+  renderIgnored(dismissed);
+}
+
+function initIgnored(): void {
+  $('ignored-search')?.addEventListener('input', applyIgnoredFilter);
+  $('ignored')?.addEventListener('click', async (e) => {
+    const btn = (e.target as HTMLElement).closest('button[data-restore]') as HTMLElement | null;
+    if (!btn) return;
+    const key = btn.dataset.restore ?? '';
+    await saveDismissed((await getStore()).dismissed.filter((k) => k !== key));
+    setStatus('Restored — the suggestion is shown again on the wallet screen.');
+  });
+  $('ignored-restore-all')?.addEventListener('click', async () => {
+    const count = (await getStore()).dismissed.length;
+    if (count === 0) return;
+    if (!confirm(`Restore all ${count} ignored suggestions? Export the list first if you may want it back.`)) return;
+    await saveDismissed([]);
+    setStatus(`Restored ${count} ignored suggestions.`);
+  });
+  $('ignored-export')?.addEventListener('click', async () => {
+    const { dismissed } = await getStore();
+    download('auto-spendee-ignored.json', JSON.stringify(buildIgnoredExport(dismissed, Date.now()), null, 2));
+  });
+  $('ignored-import-btn')?.addEventListener('click', () => $<HTMLInputElement>('ignored-import')?.click());
+  $('ignored-import')?.addEventListener('change', async (e) => {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      const incoming = parseIgnoredImport(JSON.parse(await file.text()));
+      const { merged, added } = mergeIgnored((await getStore()).dismissed, incoming);
+      await saveDismissed(merged);
+      setStatus(`Imported ${added} new ignored suggestions (${incoming.length - added} already present).`);
+    } catch (error) {
+      setStatus(`Import failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+}
+
 function activateTab(name: string): void {
   const nav = $('tabs');
   nav?.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
@@ -395,6 +454,7 @@ async function load(): Promise<void> {
   renderRules(rules);
   renderModel(store.model);
   renderDeclined(declined);
+  renderIgnored(store.dismissed);
   if (location.hash === '#tuning') activateTab('tuning');
 }
 
@@ -639,6 +699,7 @@ initRuleForm();
 initRuleActions();
 initModelActions();
 initRetraining();
+initIgnored();
 initDangerZone();
 initModelCheck();
 initModelBrowse();

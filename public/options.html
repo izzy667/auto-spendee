@@ -176,6 +176,7 @@
       <button data-tab="model">Model</button>
       <button data-tab="rules">Rules</button>
       <button data-tab="tuning">Tuning</button>
+      <button data-tab="ignored">Ignored</button>
       <button data-tab="danger">Danger zone</button>
     </nav>
 
@@ -292,6 +293,19 @@
       <h2>Tuning — declined suggestions <span class="count" id="retrain-count"></span></h2>
       <p class="muted">Transactions whose suggestion you declined. Correct the category and/or labels and click <b>Queue</b> to send it to the approved queue (then run “Process approved” on the wallet screen), or <b>Reject</b> to drop it. Each correction also nudges the model.</p>
       <div id="declined"></div>
+    </section>
+
+    <section id="tab-ignored">
+      <h2>Ignored transactions <span class="count" id="ignored-count"></span></h2>
+      <p class="muted">Suggestions you dismissed with the trash icon. They are not proposed and never used for learning. <b>Restore</b> brings a suggestion back on the wallet screen. Export / import moves the list between browsers (import merges).</p>
+      <div class="actions" style="display:flex; gap:8px; margin:12px 0; flex-wrap:wrap;">
+        <input type="text" id="ignored-search" placeholder="Filter…" style="flex:1 1 200px;" />
+        <button id="ignored-export" class="secondary">Export (JSON)</button>
+        <button id="ignored-import-btn" class="secondary">Import…</button>
+        <button id="ignored-restore-all" class="secondary">Restore all</button>
+        <input id="ignored-import" type="file" accept="application/json" hidden />
+      </div>
+      <div id="ignored"></div>
     </section>
 
     <section id="tab-danger">

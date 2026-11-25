@@ -41,6 +41,47 @@ export function txKeyFromSuggestionKey(key: string): string {
   return key.split(SEP)[0];
 }
 
+export interface ParsedSuggestionKey {
+  walletId: string;
+  date: string;
+  amount: string;
+  indexInGroup: number;
+  note: string;
+  kind: SuggestionKind;
+  /** Empty for a transaction-level ignore (no suggestion). */
+  value: string;
+}
+
+const DATE_PART = String.raw`[A-Za-z]{3,9}\s+\d{1,2},\s*\d{4}`;
+const AMOUNT_PART = String.raw`[+-]?[\d\s., ]*\d[\d.,]*\s*[A-Z]{3}`;
+const TX_KEY_RE = new RegExp(String.raw`^(\S+) (${DATE_PART}|.+?) (${AMOUNT_PART}) (\d+) (.*)$`, 's');
+
+/** Inverse of `suggestionKey(txKeyOf(...))`; null when the key has an unknown shape. */
+export function parseSuggestionKey(key: string): ParsedSuggestionKey | null {
+  const parts = key.split(SEP);
+  if (parts.length < 3) return null;
+  const kind = parts[1];
+  if (kind !== 'category' && kind !== 'label') return null;
+  const m = TX_KEY_RE.exec(parts[0]);
+  if (!m) return null;
+  return {
+    walletId: m[1],
+    date: m[2],
+    amount: m[3],
+    indexInGroup: Number(m[4]),
+    note: m[5],
+    kind,
+    value: parts.slice(2).join(SEP),
+  };
+}
+
+/** True when the string looks like a suggestion key (txKey ␟ kind ␟ value). */
+export function isSuggestionKey(key: unknown): key is string {
+  if (typeof key !== 'string') return false;
+  const parts = key.split(SEP);
+  return parts.length >= 3 && (parts[1] === 'category' || parts[1] === 'label');
+}
+
 /** One-line label for a suggestion pill, e.g. "→ Zakupy" or "+ Paliwo". */
 export function summarizeSuggestion(s: Pick<Suggestion, 'kind' | 'value'>): string {
   return s.kind === 'category' ? `→ ${s.value}` : `+ ${s.value}`;
