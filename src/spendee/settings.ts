@@ -15,6 +15,8 @@ export interface Settings {
   autoApproveThreshold: number;
   /** When off, transfer suggestions are never proposed nor processed. */
   transferCategorization: boolean;
+  /** When off, the classifier uses only patterns learned on the current wallet. */
+  crossWalletMatching: boolean;
 }
 
 export function defaultSettings(): Settings {
@@ -23,6 +25,7 @@ export function defaultSettings(): Settings {
     autoApprove: false,
     autoApproveThreshold: 0.97,
     transferCategorization: true,
+    crossWalletMatching: true,
   };
 }
 
@@ -40,5 +43,6 @@ export function normalizeSettings(raw: Partial<Settings> | undefined): Settings 
     autoApprove: raw?.autoApprove ?? d.autoApprove,
     autoApproveThreshold: clampThreshold(raw?.autoApproveThreshold ?? d.autoApproveThreshold),
     transferCategorization: raw?.transferCategorization ?? d.transferCategorization,
+    crossWalletMatching: raw?.crossWalletMatching ?? d.crossWalletMatching,
   };
 }

@@ -614,7 +614,7 @@ function initModelCheck(): void {
       return;
     }
     const tx: Transaction = { date: '', note, amount, indexInGroup: 0, categoryId: '', categoryName: '', labels: [] };
-    const x = explainClassification(tx, model, walletId, settings.categorizationThreshold);
+    const x = explainClassification(tx, model, walletId, settings.categorizationThreshold, settings.crossWalletMatching);
     out.innerHTML = renderCheckResult(x);
   };
   $('check-run')?.addEventListener('click', () => void run());
@@ -661,6 +661,10 @@ function renderConfig(s: Settings): void {
   const transfer = $<HTMLInputElement>('cfg-transfer');
   if (transfer) transfer.checked = s.transferCategorization;
   $('cfg-transfer-state')!.textContent = s.transferCategorization ? 'Enabled' : 'Disabled';
+
+  const cross = $<HTMLInputElement>('cfg-cross-wallet');
+  if (cross) cross.checked = s.crossWalletMatching;
+  $('cfg-cross-wallet-state')!.textContent = s.crossWalletMatching ? 'Enabled' : 'Disabled';
 }
 
 async function updateSettings(patch: Partial<Settings>): Promise<void> {
@@ -690,6 +694,9 @@ function initConfig(): void {
   );
   $('cfg-transfer')?.addEventListener('change', (e) =>
     void updateSettings({ transferCategorization: (e.target as HTMLInputElement).checked }),
+  );
+  $('cfg-cross-wallet')?.addEventListener('change', (e) =>
+    void updateSettings({ crossWalletMatching: (e.target as HTMLInputElement).checked }),
   );
 }
 

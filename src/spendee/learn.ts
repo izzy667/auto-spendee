@@ -259,13 +259,14 @@ type StageFilter = (p: Pattern) => boolean;
  * So a 100% (exact) match learned on another wallet still applies here, and only
  * a broad merchant match on *this* wallet is beaten by it.
  */
-function stages(walletId: string, kE: string, kM: string): { name: string; filter: StageFilter }[] {
-  return [
+function stages(walletId: string, kE: string, kM: string, crossWallet: boolean): { name: string; filter: StageFilter }[] {
+  const all: { name: string; filter: StageFilter }[] = [
     { name: 'wallet-exact', filter: (p) => p.walletId === walletId && p.keyExact === kE },
     { name: 'global-exact', filter: (p) => p.keyExact === kE },
     { name: 'wallet-merchant', filter: (p) => p.walletId === walletId && p.keyMerchant === kM },
     { name: 'global-merchant', filter: (p) => p.keyMerchant === kM },
   ];
+  return crossWallet ? all : all.filter((s) => s.name.startsWith('wallet-'));
 }
 
 export interface ClassifyOutcome {
@@ -392,6 +393,7 @@ function weightedFallback(
   model: ClassifierModel,
   walletId: string,
   txKind: CategoryKind | null,
+  crossWallet: boolean,
 ): { stage: string; ranked: { target: string; score: number; count: number }[]; matched: Pattern[]; sim: Map<Pattern, number> } | null {
   const w = computeWeighted(note, model, walletId, txKind);
   if (!w) return null;
@@ -405,7 +407,7 @@ function weightedFallback(
 
   // Wallet-first, then all wallets.
   if (w.wallet.ranked[0] && w.wallet.ranked[0].score >= MIN_WEIGHTED_SIM) return finalize('weighted (wallet)', w.wallet);
-  if (w.global.ranked[0] && w.global.ranked[0].score >= MIN_WEIGHTED_SIM) return finalize('weighted (global)', w.global);
+  if (crossWallet && w.global.ranked[0] && w.global.ranked[0].score >= MIN_WEIGHTED_SIM) return finalize('weighted (global)', w.global);
   return null;
 }
 
@@ -421,10 +423,12 @@ export function weightedDiagnostic(
   model: ClassifierModel,
   walletId: string,
   txKind: CategoryKind | null,
+  crossWallet: boolean,
 ): Layer2Diagnostic | null {
   const w = computeWeighted(note, model, walletId, txKind);
   if (!w) return null;
-  const candidates: Layer2Candidate[] = [...w.global.sim.entries()]
+  const scope = crossWallet ? w.global : w.wallet;
+  const candidates: Layer2Candidate[] = [...scope.sim.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 8)
     .map(([p, similarity]) => ({
@@ -436,7 +440,7 @@ export function weightedDiagnostic(
       similarity,
     }));
   const walletTop = w.wallet.ranked[0]?.score ?? null;
-  const globalTop = w.global.ranked[0]?.score ?? null;
+  const globalTop = crossWallet ? (w.global.ranked[0]?.score ?? null) : null;
   return {
     gate: MIN_WEIGHTED_SIM,
     noteTokens: w.noteToks.map((t) => ({ token: t, weight: w.weightOf(t) })),
@@ -448,7 +452,9 @@ export function weightedDiagnostic(
 }
 
 /** Shared scoring core used by both classifyWithModel and explainClassification. */
-function evaluate(tx: Transaction, model: ClassifierModel, walletId: string, threshold: number): Scored {
+function evaluate(tx: Transaction, model: ClassifierModel, walletId: string, threshold: number, crossWallet: boolean): Scored {
+  // Without a wallet context there is nothing to restrict to.
+  const cross = crossWallet || !walletId;
   const keyExactVal = keyExact(tx.note);
   const keyMerchantVal = keyMerchant(tx.note);
   const amount = parseAmount(tx.amount);
@@ -458,7 +464,7 @@ function evaluate(tx: Transaction, model: ClassifierModel, walletId: string, thr
   let stageName = 'none';
   let catCands: Pattern[] = [];
   let chosen: StageFilter | null = null;
-  for (const stage of stages(walletId, keyExactVal, keyMerchantVal)) {
+  for (const stage of stages(walletId, keyExactVal, keyMerchantVal, cross)) {
     const found = model.categoryPatterns.filter(stage.filter);
     if (found.length) {
       chosen = stage.filter;
@@ -514,7 +520,7 @@ function evaluate(tx: Transaction, model: ClassifierModel, walletId: string, thr
     uncertain = confidence < threshold;
   } else {
     // ── Layer 2: weighted-token fallback ──
-    const l2 = weightedFallback(tx.note, model, walletId, txKind);
+    const l2 = weightedFallback(tx.note, model, walletId, txKind, cross);
     if (l2) {
       layer = 2;
       stageName = l2.stage;
@@ -553,8 +559,9 @@ export function classifyWithModel(
   model: ClassifierModel,
   walletId: string,
   threshold: number = CONFIDENCE_THRESHOLD,
+  crossWallet = true,
 ): ClassifyOutcome {
-  const ev = evaluate(tx, model, walletId, threshold);
+  const ev = evaluate(tx, model, walletId, threshold, crossWallet);
   const labels = ev.labelDetail.filter((l) => l.fraction >= LABEL_THRESHOLD).map((l) => l.label);
 
   return {
@@ -646,13 +653,14 @@ export function explainClassification(
   model: ClassifierModel,
   walletId: string,
   threshold: number = CONFIDENCE_THRESHOLD,
+  crossWallet = true,
 ): Explanation {
-  const ev = evaluate(tx, model, walletId, threshold);
+  const ev = evaluate(tx, model, walletId, threshold, crossWallet);
 
   const txKind = amountKind(ev.amount);
   // Layer 2 runs only when Layer 1 yields no key match (ev.layer !== 1). Attach its
   // full, ungated diagnostic for the debug view — this never affects classification.
-  const layer2 = ev.layer !== 1 ? (weightedDiagnostic(tx.note, model, walletId, txKind) ?? undefined) : undefined;
+  const layer2 = ev.layer !== 1 ? (weightedDiagnostic(tx.note, model, walletId, txKind, crossWallet || !walletId) ?? undefined) : undefined;
   const matched = ev.catCands
     .map((p) => {
       if (ev.layer === 2) {
@@ -747,9 +755,15 @@ export interface ModelPrediction {
 }
 
 /** Run the model over a screen of transactions, returning predictions for review. */
-export function predictWithModel(txns: Transaction[], model: ClassifierModel, walletId: string): ModelPrediction[] {
+export function predictWithModel(
+  txns: Transaction[],
+  model: ClassifierModel,
+  walletId: string,
+  threshold: number = CONFIDENCE_THRESHOLD,
+  crossWallet = true,
+): ModelPrediction[] {
   return txns.map((tx) => {
-    const outcome = classifyWithModel(tx, model, walletId);
+    const outcome = classifyWithModel(tx, model, walletId, threshold, crossWallet);
     return {
       fingerprint: { date: tx.date, note: tx.note, amount: tx.amount, indexInGroup: tx.indexInGroup },
       transaction: tx,

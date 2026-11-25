@@ -258,7 +258,7 @@ function confidenceBar(confidence: number): HTMLElement {
 function suggestFor(tx: Transaction): { change: TxChange | null; source: 'rule' | 'model'; rule?: string; outcome?: ClassifyOutcome } {
   const ruled = ruleSuggestion(tx, rules);
   if (ruled) return { change: ruled.change, source: 'rule', rule: ruled.rule.description };
-  const outcome = classifyWithModel(tx, model, currentWallet ?? '', settings.categorizationThreshold);
+  const outcome = classifyWithModel(tx, model, currentWallet ?? '', settings.categorizationThreshold, settings.crossWalletMatching);
   return { change: outcomeToChange(tx, outcome), source: 'model', outcome };
 }
 
@@ -647,7 +647,7 @@ export async function startAutoClassifier(): Promise<void> {
       if (role === 'debug') {
         const found = findRow(overlayNode);
         if (found && currentWallet) {
-          showDebugPanel(explainClassification(found.transaction, model, currentWallet, settings.categorizationThreshold));
+          showDebugPanel(explainClassification(found.transaction, model, currentWallet, settings.categorizationThreshold, settings.crossWalletMatching));
         }
       } else if (role === 'approve' || role === 'decline' || role === 'dismiss') {
         void onPillAction(overlayNode, role);

@@ -34,7 +34,7 @@ import {
   txKeyFromSuggestionKey,
   txKeyOf,
 } from './spendee/review';
-import { getModel, getRules, getStore, saveCatalog, saveModel, setStore } from './spendee/storage';
+import { getRules, getStore, saveCatalog, saveModel, setStore } from './spendee/storage';
 import { involvesTransfer } from './spendee/types';
 
 console.log('[Auto Spendee] Content script loaded on', location.href);
@@ -135,7 +135,8 @@ chrome.runtime.onMessage.addListener(
           }
           (async () => {
             await loadAllRows();
-            const predictions = predictWithModel(extractTransactions(), await getModel(), walletId);
+            const { model, settings } = await getStore();
+            const predictions = predictWithModel(extractTransactions(), model, walletId, settings.categorizationThreshold, settings.crossWalletMatching);
             sendResponse({ type: 'CLASSIFY_RESULT', ok: true, predictions });
           })();
           return true;
