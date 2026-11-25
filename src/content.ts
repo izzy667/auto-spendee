@@ -26,17 +26,11 @@ import {
   type ContentResponse,
   type PopupRequest,
 } from './spendee/messages';
-import {
-  changeFromSuggestions,
-  distinctTransactions,
-  groupByTransaction,
-  residualChange,
-  txKeyFromSuggestionKey,
-  txKeyOf,
-} from './spendee/review';
+import { changeFromSuggestions, distinctTransactions, fingerprintOf, residualChange } from './spendee/review';
 import { getRules, getStore, saveCatalog, saveModel, setStore } from './spendee/storage';
 import { involvesTransfer } from './spendee/types';
 import { haltedReason } from './spendee/format-guard';
+import { assignToRows, dismissedRef, identifyRows, refsOf, type TxRef } from './spendee/tx-match';
 
 console.log('[Auto Spendee] Content script loaded on', location.href);
 
@@ -124,10 +118,12 @@ chrome.runtime.onMessage.addListener(
             try {
               await loadAllRows();
               const store = await getStore();
-              // #1: never learn from a transaction whose suggestion was dismissed.
-              const dismissedTxKeys = new Set(store.dismissed.map(txKeyFromSuggestionKey));
-              const txns = extractTransactions().filter((t) => !dismissedTxKeys.has(txKeyOf(walletId, t)));
-              const { model, stats } = learnModel(txns, walletId, store.model, Date.now());
+              const rows = identifyRows(walletId, collectTransactionRows());
+              // Dismissed transactions are never learned; earlier learning of them is withdrawn.
+              const dismissed = assignToRows(store.dismissed, refsOf(rows), dismissedRef);
+              const identities = rows.map((r, i) => ({ id: r.ref.id, excluded: dismissed.has(i) }));
+              const txns = rows.map((r) => r.transaction);
+              const { model, stats } = learnModel(txns, walletId, store.model, Date.now(), identities);
               await saveModel(model);
               sendResponse({ type: 'LEARN_RESULT', ok: true, stats });
             } finally {
@@ -158,8 +154,8 @@ chrome.runtime.onMessage.addListener(
             const walletId = currentWalletId();
             let approvedCurrentView = 0;
             if (walletId && isTransactionsPage()) {
-              const rowKeys = new Set(collectTransactionRows().map((r) => txKeyOf(walletId, r.transaction)));
-              approvedCurrentView = distinctTransactions(store.approved.filter((s) => rowKeys.has(s.txKey)));
+              const rows = identifyRows(walletId, collectTransactionRows());
+              approvedCurrentView = assignToRows(store.approved, refsOf(rows), (s) => s).size;
             }
             sendResponse({
               type: 'REVIEW_STATS_RESULT',
@@ -180,20 +176,20 @@ chrome.runtime.onMessage.addListener(
           }
           (async () => {
             await loadAllRows();
-            // Re-read the live transaction for a key each time: applying a change
-            // re-renders the list, so a snapshot taken once goes stale mid-batch.
-            const currentTx = (key: string) =>
-              collectTransactionRows().find((r) => txKeyOf(walletId, r.transaction) === key)?.transaction;
-            const initialKeys = new Set(collectTransactionRows().map((r) => txKeyOf(walletId, r.transaction)));
+            // Re-read the live transaction each time: applying a change re-renders
+            // the list, so a snapshot taken once goes stale mid-batch.
+            const currentTx = (ref: TxRef) => {
+              const rows = identifyRows(walletId, collectTransactionRows());
+              const [index] = assignToRows([ref], refsOf(rows), (r) => r).keys();
+              return index === undefined ? undefined : rows[index].transaction;
+            };
             const store = await getStore();
-            const groups = groupByTransaction(
-              store.approved.filter((s) => s.walletId === walletId && initialKeys.has(s.txKey)),
-            );
+            const initial = identifyRows(walletId, collectTransactionRows());
+            const entries = [...assignToRows(store.approved, refsOf(initial), (s) => s).values()];
             const outcomes: ApplyOutcome[] = [];
             let processed = 0;
             let failed = 0;
             const done = new Set<string>();
-            const entries = [...groups.entries()];
             const total = entries.length;
             let aborted = false;
             beginProcessingOverlay(`Processing 0 of ${total}…`, { abortable: true });
@@ -203,32 +199,37 @@ chrome.runtime.onMessage.addListener(
                   aborted = true;
                   break;
                 }
-                const [txKey, suggestions] = entries[i];
+                const suggestions = entries[i];
+                const ref = suggestions[0];
+                const markDone = () => suggestions.forEach((s) => done.add(s.key));
                 setProcessingStatus(`Processing ${i + 1} of ${total}…`);
                 const change = changeFromSuggestions(suggestions);
-                if (!change) continue;
+                const live = currentTx(ref);
+                if (!change || !live) continue;
+                // Target the row as rendered now; the stored fingerprint may be stale.
+                const target = { ...change, fingerprint: fingerprintOf(live) };
                 // Skip parts already applied so re-processing is idempotent.
-                const residual = residualChange(change, currentTx(txKey));
+                const residual = residualChange(target, live);
                 if (!residual) {
                   processed += 1;
-                  done.add(txKey);
+                  markDone();
                   continue;
                 }
-                if (!store.settings.transferCategorization && involvesTransfer(currentTx(txKey), residual)) continue;
+                if (!store.settings.transferCategorization && involvesTransfer(live, residual)) continue;
                 let result = await applyChange(residual);
                 // A "nothing changed / timed out" failure during a batch is often a
                 // false negative: the edit did land but our in-editor detection
                 // raced the re-render. Let the list settle and verify against it.
                 if (!result.ok) {
                   await delay(500);
-                  if (!residualChange(change, currentTx(txKey))) {
+                  if (!residualChange(target, currentTx(ref))) {
                     result = { ok: true, message: 'Applied (verified on the list).' };
                   }
                 }
                 outcomes.push({ change: residual, ok: result.ok, message: result.message });
                 if (result.ok) {
                   processed += 1;
-                  done.add(txKey);
+                  markDone();
                 } else {
                   failed += 1;
                 }
@@ -237,7 +238,7 @@ chrome.runtime.onMessage.addListener(
               endProcessingOverlay();
             }
             const fresh = await getStore();
-            await setStore({ ...fresh, approved: fresh.approved.filter((s) => !done.has(s.txKey)) });
+            await setStore({ ...fresh, approved: fresh.approved.filter((s) => !done.has(s.key)) });
             sendResponse({ type: 'PROCESS_RESULT', ok: true, processed, failed, outcomes, aborted });
           })().catch((error: unknown) => sendResponse(errorResponse(error)));
           return true;

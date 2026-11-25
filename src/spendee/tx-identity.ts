@@ -87,6 +87,22 @@ export interface ReactTxRef {
   amount?: number;
 }
 
+/** True when the React record's amount equals the rendered one (guards against a mismatched row). */
+export function amountsAgree(ref: ReactTxRef, renderedAmount: string): boolean {
+  return ref.amount !== undefined && Math.abs(amountToMinor(renderedAmount)) === Math.round(Math.abs(ref.amount) * 100);
+}
+
+/** Spendee uuid per row (aligned with `rows`), only where the React amount matches the row. */
+export function verifiedSpendeeIds(
+  rows: readonly { element: HTMLElement; transaction: Transaction }[],
+  refs: ReadonlyMap<HTMLElement, ReactTxRef> = resolveReactIds(rows.map((r) => r.element)),
+): (string | undefined)[] {
+  return rows.map(({ element, transaction }) => {
+    const ref = refs.get(element);
+    return ref && amountsAgree(ref, transaction.amount) ? ref.id : undefined;
+  });
+}
+
 /** Resolve the Spendee uuid of each row through the main-world script. Rows without one are omitted. */
 export function resolveReactIds(rows: readonly HTMLElement[]): Map<HTMLElement, ReactTxRef> {
   for (const row of rows) row.setAttribute(ROW_ATTR, '');

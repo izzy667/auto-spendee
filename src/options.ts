@@ -11,7 +11,14 @@ import {
   type ClassifierModel,
   type Explanation,
 } from './spendee/learn';
-import { groupByTransaction, makeSuggestion, upsertSuggestion, type Suggestion } from './spendee/review';
+import {
+  groupByTransaction,
+  groupKeyOf,
+  makeSuggestion,
+  upsertSuggestion,
+  type DismissedEntry,
+  type Suggestion,
+} from './spendee/review';
 import { defaultSettings, normalizeSettings, type Settings } from './spendee/settings';
 import type { Transaction } from './spendee/types';
 import { clearAllData, getModel, getStore, saveModel, saveRules, saveSettings, setStore } from './spendee/storage';
@@ -119,6 +126,12 @@ function renderRules(rules: Rule[]): void {
 let currentModel: ClassifierModel | null = null;
 let testWallet: string | null = null; // wallet context for the tester (full wallet-first → global)
 
+/** Registry size, or a legacy marker for wallets learned before tracking existed. */
+function trackedCell(model: ClassifierModel, walletId: string): string {
+  const n = Object.keys(model.registry?.[walletId] ?? {}).length;
+  return n > 0 ? String(n) : '<span class="muted" title="Learned before per-transaction tracking: re-learning counts these transactions once more">legacy</span>';
+}
+
 function renderModel(model: ClassifierModel): void {
   currentModel = model;
   const el = $('model-stats');
@@ -150,12 +163,13 @@ function renderModel(model: ClassifierModel): void {
           <td title="${escapeHtml(id)}">${escapeHtml(name)}</td>
           <td>${w.cat}</td>
           <td>${w.lab}</td>
+          <td title="Transactions tracked by the per-transaction registry">${trackedCell(model, id)}</td>
           <td style="text-align:right"><button class="secondary" data-forget="${escapeHtml(id)}">Delete</button></td>
         </tr>`;
       })
       .join('');
     el.innerHTML = `<p class="muted">Learned ${model.learnedAt ? new Date(model.learnedAt).toLocaleString() : 'never'} · ${model.categoryPatterns.length} category + ${model.labelPatterns.length} label patterns. <span class="muted">Click a wallet to browse its patterns.</span></p>
-      <table><thead><tr><th>Wallet</th><th>Category patterns</th><th>Label patterns</th><th></th></tr></thead><tbody>${wallets}</tbody></table>`;
+      <table><thead><tr><th>Wallet</th><th>Category patterns</th><th>Label patterns</th><th>Tracked tx</th><th></th></tr></thead><tbody>${wallets}</tbody></table>`;
   }
   updateCheckLabel();
 }
@@ -319,8 +333,8 @@ function initRetraining(): void {
     if (!txKey) return;
 
     const store = await getStore();
-    const group = store.declined.filter((s) => s.txKey === txKey);
-    const stillDeclined = store.declined.filter((s) => s.txKey !== txKey);
+    const group = store.declined.filter((s) => groupKeyOf(s) === txKey);
+    const stillDeclined = store.declined.filter((s) => groupKeyOf(s) !== txKey);
 
     if (rejectBtn) {
       declined = stillDeclined;
@@ -339,13 +353,12 @@ function initRetraining(): void {
       return;
     }
     const meta = { note: base.note, amount: base.amount, fromCategory: base.fromCategory };
+    const identity = { txId: base.txId, txHash: base.txHash };
+    const queue = (kind: 'category' | 'label', value: string) =>
+      makeSuggestion(base.walletId, base.fingerprint, meta, kind, value, false, Date.now(), identity);
     let approved = store.approved;
-    if (category) {
-      approved = upsertSuggestion(approved, makeSuggestion(base.walletId, base.fingerprint, meta, 'category', category, false, Date.now()));
-    }
-    for (const label of labels) {
-      approved = upsertSuggestion(approved, makeSuggestion(base.walletId, base.fingerprint, meta, 'label', label, false, Date.now()));
-    }
+    if (category) approved = upsertSuggestion(approved, queue('category', category));
+    for (const label of labels) approved = upsertSuggestion(approved, queue('label', label));
     // Learn from the correction: reinforce the model with the fixed category/labels.
     const model = reinforceModel(store.model, base.walletId, base.note, base.amount, category || undefined, labels, Date.now());
 
@@ -356,11 +369,11 @@ function initRetraining(): void {
   });
 }
 
-// ── Ignored (dismissed suggestion keys) ──
-function renderIgnored(keys: readonly string[]): void {
-  $('ignored-count')!.textContent = String(keys.length);
+// ── Ignored (dismissed suggestions) ──
+function renderIgnored(entries: readonly DismissedEntry[]): void {
+  $('ignored-count')!.textContent = String(entries.length);
   const el = $('ignored');
-  if (el) el.innerHTML = renderIgnoredTable(keys, walletNames, escapeHtml);
+  if (el) el.innerHTML = renderIgnoredTable(entries, walletNames, escapeHtml);
   applyIgnoredFilter();
 }
 
@@ -371,7 +384,7 @@ function applyIgnoredFilter(): void {
   });
 }
 
-async function saveDismissed(dismissed: string[]): Promise<void> {
+async function saveDismissed(dismissed: DismissedEntry[]): Promise<void> {
   const store = await getStore();
   await setStore({ ...store, dismissed });
   renderIgnored(dismissed);
@@ -383,7 +396,7 @@ function initIgnored(): void {
     const btn = (e.target as HTMLElement).closest('button[data-restore]') as HTMLElement | null;
     if (!btn) return;
     const key = btn.dataset.restore ?? '';
-    await saveDismissed((await getStore()).dismissed.filter((k) => k !== key));
+    await saveDismissed((await getStore()).dismissed.filter((d) => d.key !== key));
     setStatus('Restored — the suggestion is shown again on the wallet screen.');
   });
   $('ignored-restore-all')?.addEventListener('click', async () => {

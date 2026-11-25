@@ -3,6 +3,7 @@
 
 import type { ContentResponse, PopupRequest } from './spendee/messages';
 import { clearApproved, getCatalog, getModel } from './spendee/storage';
+import { summarizeLearn, type LearnSummary } from './ui/learn-summary';
 
 const $ = (id: string) => document.getElementById(id);
 const statusEl = $('status');
@@ -14,6 +15,30 @@ const processButton = $('process') as HTMLButtonElement | null;
 function setStatus(message: string): void {
   if (statusEl) statusEl.textContent = message;
 }
+
+function showLearnResult(summary: LearnSummary): void {
+  const box = $('learn-result');
+  if (!box) return;
+  box.dataset.tone = summary.tone;
+  $('learn-result-title')!.textContent = summary.title;
+  const details = $('learn-result-details')!;
+  details.replaceChildren(
+    ...summary.details.map((text) => {
+      const line = document.createElement('div');
+      line.textContent = text;
+      return line;
+    }),
+  );
+  const warning = $('learn-result-warning')!;
+  warning.textContent = summary.warning ?? '';
+  warning.hidden = !summary.warning;
+  box.hidden = false;
+}
+
+$('learn-result-close')?.addEventListener('click', () => {
+  const box = $('learn-result');
+  if (box) box.hidden = true;
+});
 
 function setStatusDot(state: 'ready' | 'idle' | 'off'): void {
   if (statusDot) statusDot.dataset.state = state;
@@ -93,8 +118,8 @@ $('learn')?.addEventListener('click', async () => {
     const response = await send(tabId, { type: 'LEARN' });
     if (response.type === 'LEARN_RESULT') {
       await renderCatalogCounts();
-      const s = response.stats;
-      setStatus(`Learned from ${s.transactions} transactions → ${s.categoryPatterns} category + ${s.labelPatterns} label patterns`);
+      showLearnResult(summarizeLearn(response.stats));
+      setStatus('Learning finished');
     } else if (response.type === 'ERROR') {
       setStatus(`Error: ${response.message}`);
     }

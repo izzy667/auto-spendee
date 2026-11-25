@@ -38,12 +38,12 @@ function collectDateHeaders(): DateHeader[] {
   return headers.sort((a, b) => a.top - b.top);
 }
 
-/** Category-icon images that belong to the transaction list (not the sidebar). */
+/** Category-icon images that belong to the transaction list (not the sidebar, not the open editor's category picker). */
 function collectCategoryIcons(): HTMLImageElement[] {
   return [...document.images].filter((img) => {
     const src = img.getAttribute('src') ?? '';
     const rect = img.getBoundingClientRect();
-    return /\/categories\//.test(src) && rect.width > 0 && rect.left > 200;
+    return /\/categories\//.test(src) && rect.width > 0 && rect.left > 200 && !img.closest('form');
   });
 }
 
@@ -83,12 +83,14 @@ function collectRowElements(): HTMLElement[] {
   // categorized row (has a category icon) or a transfer (first cell "Transfer").
   // This rejects date-group headers and summary tiles that may share the class
   // signature.
-  return matched.filter((el) => {
+  const rows = matched.filter((el) => {
     const cells = cellsOf(el);
     if (!cells.some((c) => AMOUNT_RE.test(c.text))) return false;
     if (el.querySelector('img[src*="/categories/"]')) return true;
     return cells.find((c) => !AMOUNT_RE.test(c.text))?.text === 'Transfer';
   });
+  // A row never contains another row; such a match is a list wrapper sharing the signature.
+  return rows.filter((el) => !rows.some((other) => other !== el && el.contains(other)));
 }
 
 /**

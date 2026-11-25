@@ -5,7 +5,7 @@
 import { emptyCatalog, type Catalog } from './catalog';
 import type { Rule } from './classify';
 import { emptyModel, type ClassifierModel } from './learn';
-import type { Suggestion } from './review';
+import { normalizeDismissed, type DismissedEntry, type Suggestion } from './review';
 import { normalizeSettings, type Settings } from './settings';
 
 const STORE_KEY = 'autoSpendee';
@@ -20,8 +20,8 @@ export interface Store {
   approved: Suggestion[];
   /** Suggestions the user declined — kept for the retraining view. */
   declined: Suggestion[];
-  /** Suggestion keys the user dismissed — ignored (not shown, not retrained). */
-  dismissed: string[];
+  /** Suggestions the user dismissed — ignored (not shown, not retrained). */
+  dismissed: DismissedEntry[];
 }
 
 function defaults(): Store {
@@ -46,7 +46,7 @@ export async function getStore(): Promise<Store> {
     settings: normalizeSettings(raw.settings),
     approved: raw.approved ?? [],
     declined: raw.declined ?? [],
-    dismissed: raw.dismissed ?? [],
+    dismissed: normalizeDismissed(raw.dismissed),
   };
 }
 

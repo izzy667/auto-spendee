@@ -31,6 +31,11 @@ export function keyMerchant(note: string): string {
   return [...new Set(noteTokens(note, 3))].sort().join(' ');
 }
 
+/** keyMerchant derived from a keyExact (same tokens, so no note needed). */
+export function merchantKeyFromExact(exact: string): string {
+  return [...new Set(exact.split(' ').filter((t) => t.length >= 3))].sort().join(' ');
+}
+
 /** Parse a rendered amount like "-2,988.00 PLN" or "+29.73 PLN" into a number. */
 export function parseAmount(amountText: string): number {
   return parseFloat((amountText ?? '').replace(/[^\d.,-]/g, '').replace(/,/g, ''));

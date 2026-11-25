@@ -21,15 +21,21 @@ import {
 } from './learn';
 import type { TxChange } from './types';
 import { currentWalletId, isTransactionsPage } from './messages';
+import { fingerprintOf, makeSuggestion, upsertSuggestion, type Suggestion, type SuggestionKind } from './review';
 import {
-  makeSuggestion,
-  removeSuggestion,
-  suggestionKey,
-  txKeyOf,
-  upsertSuggestion,
-  type Suggestion,
-  type SuggestionKind,
-} from './review';
+  applyIdentityPatch,
+  isTxIgnored,
+  patchSize,
+  reviewRows,
+  reviewSignature,
+  stateOf,
+  toggleReview,
+  type IdentityPatch,
+  type Queues,
+  type ReviewAction,
+  type ReviewState,
+  type RowReview,
+} from './queue-state';
 import { defaultSettings, type Settings } from './settings';
 import { getStore, setStore } from './storage';
 import { involvesTransfer, type Transaction } from './types';
@@ -37,34 +43,25 @@ import { closeDebugPanel, showDebugPanel } from './debug-panel';
 import { haltedReason, UnsupportedFormatError } from './format-guard';
 import { makeTxDebugLine, txDebugInfo, type TxDebugInfo } from './tx-debug';
 import { duplicateOrdinals, resolveReactIds } from './tx-identity';
+import { identifyRows, refsOf, type IdentifiedRow } from './tx-match';
 
 const MARK = 'data-auto-spendee';
 
 let model: ClassifierModel = emptyModel();
 let settings: Settings = defaultSettings();
 let rules: Rule[] = [];
-let approvedKeys = new Set<string>();
-let declinedKeys = new Set<string>();
-let dismissedKeys = new Set<string>();
+let queues: Queues = { approved: [], declined: [], dismissed: [] };
 let currentWallet: string | null = null;
 let scheduled = false;
 let observer: MutationObserver | null = null;
 let abortRequested = false;
 let processingOverlay: HTMLElement | null = null;
+let savingIdentities = false;
 
-type State = 'pending' | 'approved' | 'declined' | 'dismissed';
+type State = ReviewState;
 
-function fingerprintOf(tx: Transaction) {
-  return { date: tx.date, note: tx.note, amount: tx.amount, indexInGroup: tx.indexInGroup };
-}
-function txKeyFor(tx: Transaction): string {
-  return txKeyOf(currentWallet ?? '', fingerprintOf(tx));
-}
-function stateOfKey(sugKey: string): State {
-  if (approvedKeys.has(sugKey)) return 'approved';
-  if (declinedKeys.has(sugKey)) return 'declined';
-  if (dismissedKeys.has(sugKey)) return 'dismissed';
-  return 'pending';
+function identityOf(review: RowReview) {
+  return { txId: review.ref.id, txHash: review.ref.hash };
 }
 
 /** The container of the cell whose *own* text equals `value` (matched via
@@ -265,8 +262,16 @@ function suggestFor(tx: Transaction): { change: TxChange | null; source: 'rule' 
   return { change: outcomeToChange(tx, outcome), source: 'model', outcome };
 }
 
+/** Bind the badge's trash to a transaction-level ignore (empty value); returns whether it is ignored. */
+function makeTxDismissable(badge: HTMLElement, review: RowReview): boolean {
+  badge.dataset.asKind = 'category';
+  badge.dataset.asValue = '';
+  badge.dataset.asTransfer = '';
+  return stateOf(review, 'category', '') === 'dismissed';
+}
+
 /** Category column: category/transfer pill on the first line, its buttons on a new line. */
-function makeCategoryBadge(tx: Transaction): HTMLElement {
+function makeCategoryBadge(tx: Transaction, review: RowReview): HTMLElement {
   const s = suggestFor(tx);
   const change = s.change;
   // With transfer categorization off, nothing that creates or edits a transfer is shown.
@@ -280,11 +285,11 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
   head.style.cssText = 'display:flex;flex-wrap:nowrap;align-items:center;gap:5px;overflow:hidden;min-width:0;';
   head.append(logoImg());
 
-  const value = suppressedTransfer ? undefined : change?.transfer ? change.transfer.toWallet : change?.category;
-  const categoryKey = value ? suggestionKey(txKeyFor(tx), 'category', value) : '';
+  const txIgnored = isTxIgnored(review);
+  const value = txIgnored || suppressedTransfer ? undefined : change?.transfer ? change.transfer.toWallet : change?.category;
 
   if (value) {
-    const state = stateOfKey(categoryKey);
+    const state = stateOf(review, 'category', value);
     badge.dataset.asKind = 'category';
     badge.dataset.asValue = value;
     badge.dataset.asTransfer = change?.transfer ? '1' : '';
@@ -298,10 +303,21 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
   } else {
     const text = document.createElement('span');
     text.style.cssText = 'color:#6b7280;font-size:11px;font-weight:600;';
-    if (suppressedTransfer) {
-      text.textContent = 'transfer (off)';
-      text.title = 'Transfer categorization is disabled in Configuration';
-      head.append(text, debugButton());
+    if (txIgnored) {
+      makeTxDismissable(badge, review);
+      text.textContent = 'ignored';
+      text.title = 'The whole transaction is ignored: no suggestions, excluded from learning (click the trash to undo)';
+      text.style.textDecoration = 'line-through';
+      head.append(text, trashButton(true), debugButton());
+    } else if (suppressedTransfer) {
+      const dismissed = makeTxDismissable(badge, review);
+      const destination = change?.transfer ? ` to ${change.transfer.toWallet}` : '';
+      text.textContent = dismissed ? 'ignored' : 'transfer (off)';
+      text.title = dismissed
+        ? 'Excluded from learning (click the trash to undo)'
+        : `Suggests a transfer${destination}, but transfer categorization is disabled in Configuration — trash to exclude from learning`;
+      if (dismissed) text.style.textDecoration = 'line-through';
+      head.append(text, trashButton(dismissed), debugButton());
     } else if (s.source === 'rule') {
       // A manual rule matches but the transaction already satisfies it.
       text.textContent = 'matches';
@@ -313,13 +329,8 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
       text.title = 'Classifier agrees with the current category';
       head.append(text, debugButton());
     } else {
-      // Unknown: no suggestion. Offer a transaction-level dismiss so the user can
-      // exclude this transaction from learning (keyed on the tx, empty value).
-      const dismissKey = suggestionKey(txKeyFor(tx), 'category', '');
-      const dismissed = stateOfKey(dismissKey) === 'dismissed';
-      badge.dataset.asKind = 'category';
-      badge.dataset.asValue = '';
-      badge.dataset.asTransfer = '';
+      // Unknown: no suggestion, but the transaction can still be excluded from learning.
+      const dismissed = makeTxDismissable(badge, review);
       text.textContent = dismissed ? 'ignored' : 'none';
       text.title = dismissed
         ? 'Excluded from learning (click the trash to undo)'
@@ -344,15 +355,15 @@ function makeCategoryBadge(tx: Transaction): HTMLElement {
 }
 
 /** Note column: one pill (+ its buttons) per suggested label. */
-function makeLabelsBadge(tx: Transaction): HTMLElement | null {
+function makeLabelsBadge(tx: Transaction, review: RowReview): HTMLElement | null {
+  if (isTxIgnored(review)) return null;
   const { change } = suggestFor(tx);
-  const txKey = txKeyFor(tx);
   const labels = change?.labels ?? [];
   if (labels.length === 0) return null;
   const badge = emptyBadge();
   badge.append(logoImg());
   for (const label of labels) {
-    badge.append(makeLabelUnit(label, stateOfKey(suggestionKey(txKey, 'label', label))));
+    badge.append(makeLabelUnit(label, stateOf(review, 'label', label)));
   }
   return badge;
 }
@@ -373,21 +384,21 @@ function fitCategoryPill(badge: HTMLElement): void {
   }
 }
 
-function renderRow(row: HTMLElement, tx: Transaction, debug?: TxDebugInfo | null): void {
+function renderRow(row: HTMLElement, tx: Transaction, review: RowReview, debug?: TxDebugInfo | null): void {
   // `debug` undefined keeps the current debug line; null removes it.
   const stale = debug === undefined ? `[${MARK}="badge"]` : `[${MARK}="badge"], [${MARK}="txdebug"]`;
   row.querySelectorAll(stale).forEach((b) => b.remove());
-  const key = txKeyFor(tx);
-  const categoryBadge = makeCategoryBadge(tx);
-  categoryBadge.dataset.asRow = key;
+  const signature = reviewSignature(review);
+  const categoryBadge = makeCategoryBadge(tx, review);
+  categoryBadge.dataset.asRow = signature;
   const catHost = categoryHost(row, tx);
   if (catHost) {
     catHost.appendChild(categoryBadge);
     fitCategoryPill(categoryBadge);
   }
-  const labelsBadge = makeLabelsBadge(tx);
+  const labelsBadge = makeLabelsBadge(tx, review);
   if (labelsBadge) {
-    labelsBadge.dataset.asRow = key;
+    labelsBadge.dataset.asRow = signature;
     labelsHost(row, tx)?.appendChild(labelsBadge);
   }
   if (debug) (labelsHost(row, tx) ?? catHost)?.appendChild(makeTxDebugLine(debug, MARK));
@@ -395,6 +406,18 @@ function renderRow(row: HTMLElement, tx: Transaction, debug?: TxDebugInfo | null
 
 function clearBadges(): void {
   document.querySelectorAll(`[${MARK}="badge"], [${MARK}="txdebug"]`).forEach((b) => b.remove());
+}
+
+/** Store the current uuid/hash on queue entries matched to on-screen rows (upgrades legacy entries). */
+async function saveIdentities(patch: IdentityPatch): Promise<void> {
+  if (savingIdentities || patchSize(patch) === 0) return;
+  savingIdentities = true;
+  try {
+    const store = await getStore();
+    await setStore({ ...store, ...applyIdentityPatch(store, patch) });
+  } finally {
+    savingIdentities = false;
+  }
 }
 
 function annotate(): void {
@@ -418,19 +441,22 @@ function annotate(): void {
     document.querySelectorAll<HTMLElement>(`[${MARK}="badge"], [${MARK}="txdebug"]`).forEach((badge) => {
       if (!rowElements.some((el) => el.contains(badge))) badge.remove();
     });
-    const ids = settings.debugTxIds ? resolveReactIds(rowElements) : null;
-    const dups = ids ? duplicateOrdinals(rows.map((r) => r.transaction)) : [];
+    const reactRefs = resolveReactIds(rowElements);
+    const identified = identifyRows(walletId, rows, reactRefs);
+    const { rows: reviews, patch } = reviewRows(queues, refsOf(identified));
+    const dups = settings.debugTxIds ? duplicateOrdinals(rows.map((r) => r.transaction)) : [];
     rows.forEach(({ element, transaction }, i) => {
-      const debug = ids ? txDebugInfo(transaction, ids.get(element), dups[i]) : null;
-      // Re-render if the badge is missing OR stale (the row's DOM node was reused
-      // by the app for a different transaction — a common React reconciliation).
+      const debug = settings.debugTxIds ? txDebugInfo(transaction, reactRefs.get(element), dups[i]) : null;
+      // Re-render if the badge is missing OR stale: the row's DOM node was reused
+      // for a different transaction, or its review state changed.
       const existing = element.querySelector<HTMLElement>(`[${MARK}="badge"]`);
       const debugLine = element.querySelector<HTMLElement>(`[${MARK}="txdebug"]`);
       const debugFresh = (debugLine?.dataset.asSig ?? '') === (debug?.signature ?? '');
-      if (existing && existing.dataset.asRow === txKeyFor(transaction) && debugFresh) return;
-      renderRow(element, transaction, debug);
+      if (existing && existing.dataset.asRow === reviewSignature(reviews[i]) && debugFresh) return;
+      renderRow(element, transaction, reviews[i], debug);
     });
-    if (settings.autoApprove) void autoApprove(rows);
+    if (settings.autoApprove) void autoApprove(identified, reviews);
+    void saveIdentities(patch);
   } catch (error) {
     if (!(error instanceof UnsupportedFormatError)) throw error;
     clearBadges();
@@ -439,30 +465,23 @@ function annotate(): void {
   }
 }
 
-/**
- * Auto-approve confident category suggestions (queue only — nothing is applied
- * to Spendee until the user runs "Process approved"). Only category/transfer
- * suggestions at/above the auto-approve threshold that the user hasn't already
- * approved, declined or dismissed are added. Idempotent: already-queued keys are
- * skipped, so repeated annotation passes converge without re-writing. Affected
- * rows are re-rendered so their badge turns "approved" immediately (the txKey is
- * unchanged, so the normal stale-check would otherwise skip them).
- */
-async function autoApprove(rows: { element: HTMLElement; transaction: Transaction }[]): Promise<void> {
+/** Queue confident category suggestions that are still pending (nothing is applied
+ *  to Spendee until "Process approved"); idempotent across annotation passes. */
+async function autoApprove(rows: readonly IdentifiedRow[], reviews: readonly RowReview[]): Promise<void> {
   if (!currentWallet) return;
-  const additions: { element: HTMLElement; transaction: Transaction; suggestion: Suggestion }[] = [];
-  for (const { element, transaction } of rows) {
+  const additions: { index: number; suggestion: Suggestion }[] = [];
+  rows.forEach(({ transaction }, index) => {
+    if (isTxIgnored(reviews[index])) return;
     const s = suggestFor(transaction);
     const change = s.change;
-    if (!change) continue;
-    if (!settings.transferCategorization && involvesTransfer(transaction, change)) continue;
+    if (!change || !currentWallet) return;
+    if (!settings.transferCategorization && involvesTransfer(transaction, change)) return;
     const value = change.transfer ? change.transfer.toWallet : change.category;
-    if (!value) continue; // labels are never auto-approved
+    if (!value) return; // labels are never auto-approved
     // A matching manual rule is deterministic (Layer 0) → always eligible; the model
     // must clear the auto-approve threshold.
-    if (s.source === 'model' && (!s.outcome || s.outcome.confidence < settings.autoApproveThreshold)) continue;
-    const key = suggestionKey(txKeyFor(transaction), 'category', value);
-    if (approvedKeys.has(key) || declinedKeys.has(key) || dismissedKeys.has(key)) continue;
+    if (s.source === 'model' && (!s.outcome || s.outcome.confidence < settings.autoApproveThreshold)) return;
+    if (stateOf(reviews[index], 'category', value) !== 'pending') return;
     const suggestion = makeSuggestion(
       currentWallet,
       fingerprintOf(transaction),
@@ -471,17 +490,19 @@ async function autoApprove(rows: { element: HTMLElement; transaction: Transactio
       value,
       !!change.transfer,
       Date.now(),
+      identityOf(reviews[index]),
     );
-    additions.push({ element, transaction, suggestion });
-  }
+    additions.push({ index, suggestion });
+  });
   if (additions.length === 0) return;
   const store = await getStore();
   let approved = store.approved;
   for (const a of additions) approved = upsertSuggestion(approved, a.suggestion);
   await setStore({ ...store, approved });
-  approvedKeys = new Set(approved.map((i) => i.key));
+  queues = { ...queues, approved };
+  const fresh = reviewRows(queues, refsOf(rows)).rows;
   observer?.disconnect();
-  for (const a of additions) renderRow(a.element, a.transaction);
+  for (const { index } of additions) renderRow(rows[index].element, rows[index].transaction, fresh[index]);
   observer?.observe(document.documentElement, { childList: true, subtree: true });
 }
 
@@ -495,45 +516,31 @@ function findRow(node: Element): { element: HTMLElement; transaction: Transactio
   return collectTransactionRows().find((r) => r.element.contains(node)) ?? null;
 }
 
-type Action = 'approve' | 'decline' | 'dismiss';
-
-async function applyAction(tx: Transaction, kind: SuggestionKind, value: string, transfer: boolean, action: Action): Promise<void> {
-  if (!currentWallet) return;
-  const s = makeSuggestion(
-    currentWallet,
+async function onPillAction(button: Element, action: ReviewAction): Promise<void> {
+  const holder = button.closest('[data-as-kind]') as HTMLElement | null;
+  const walletId = currentWallet;
+  if (!holder || !walletId) return;
+  const rows = identifyRows(walletId, collectTransactionRows());
+  const index = rows.findIndex((r) => r.element.contains(button));
+  if (index < 0) return;
+  const { element, transaction: tx, ref } = rows[index];
+  const kind = (holder.dataset.asKind as SuggestionKind) ?? 'category';
+  const suggestion = makeSuggestion(
+    walletId,
     fingerprintOf(tx),
     { note: tx.note, amount: tx.amount, fromCategory: tx.categoryName },
     kind,
-    value,
-    transfer,
+    holder.dataset.asValue ?? '',
+    holder.dataset.asTransfer === '1',
     Date.now(),
+    { txId: ref.id, txHash: ref.hash },
   );
-  const current = stateOfKey(s.key);
   const store = await getStore();
-  let approved = removeSuggestion(store.approved, s.key);
-  let declined = removeSuggestion(store.declined, s.key);
-  let dismissed = store.dismissed.filter((k) => k !== s.key);
-
-  if (action === 'approve' && current !== 'approved') approved = upsertSuggestion(approved, s);
-  else if (action === 'decline' && current !== 'declined') declined = upsertSuggestion(declined, s);
-  else if (action === 'dismiss' && current !== 'dismissed') dismissed = [...dismissed, s.key];
-
-  await setStore({ ...store, approved, declined, dismissed });
-  approvedKeys = new Set(approved.map((i) => i.key));
-  declinedKeys = new Set(declined.map((i) => i.key));
-  dismissedKeys = new Set(dismissed);
-}
-
-async function onPillAction(button: Element, action: Action): Promise<void> {
-  const holder = button.closest('[data-as-kind]') as HTMLElement | null;
-  const found = findRow(button);
-  if (!holder || !found) return;
-  const kind = (holder.dataset.asKind as SuggestionKind) ?? 'category';
-  const value = holder.dataset.asValue ?? '';
-  const transfer = holder.dataset.asTransfer === '1';
-  await applyAction(found.transaction, kind, value, transfer, action);
+  const refs = refsOf(rows);
+  queues = toggleReview(store, refs, index, suggestion, action);
+  await setStore({ ...store, ...queues });
   observer?.disconnect();
-  renderRow(found.element, found.transaction);
+  renderRow(element, tx, reviewRows(queues, refs).rows[index]);
   observer?.observe(document.documentElement, { childList: true, subtree: true });
 }
 
@@ -548,9 +555,7 @@ async function refreshFromStore(): Promise<{ modelChanged: boolean; settingsChan
   model = store.model;
   settings = store.settings;
   rules = store.rules;
-  approvedKeys = new Set(store.approved.map((i) => i.key));
-  declinedKeys = new Set(store.declined.map((i) => i.key));
-  dismissedKeys = new Set(store.dismissed);
+  queues = { approved: store.approved, declined: store.declined, dismissed: store.dismissed };
   return { modelChanged, settingsChanged };
 }
 

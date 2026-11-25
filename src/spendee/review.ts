@@ -24,6 +24,20 @@ export interface Suggestion {
   /** True when this is a category suggestion that converts to a transfer. */
   transfer: boolean;
   at: number;
+  /** Spendee uuid of the transaction, when it was readable. */
+  txId?: string;
+  /** Content hash of the transaction (date, amount, note). */
+  txHash?: string;
+}
+
+export interface TxIdentityFields {
+  txId?: string;
+  txHash?: string;
+}
+
+/** An ignored suggestion; an empty value ignores the whole transaction. */
+export interface DismissedEntry extends TxIdentityFields {
+  key: string;
 }
 
 const SEP = '␟';
@@ -32,8 +46,32 @@ export function txKeyOf(walletId: string, fp: TxFingerprint): string {
   return [walletId, fp.date, fp.amount, fp.indexInGroup, fp.note].join(' ');
 }
 
+export function fingerprintOf(tx: TxFingerprint): TxFingerprint {
+  return { date: tx.date, note: tx.note, amount: tx.amount, indexInGroup: tx.indexInGroup };
+}
+
+/** The kind/value part of a suggestion key, independent of the transaction. */
+export function suggestionSuffix(kind: SuggestionKind, value: string): string {
+  return `${SEP}${kind}${SEP}${value}`;
+}
+
 export function suggestionKey(txKey: string, kind: SuggestionKind, value: string): string {
-  return `${txKey}${SEP}${kind}${SEP}${value}`;
+  return txKey + suggestionSuffix(kind, value);
+}
+
+export function keySuffix(key: string): string {
+  return key.slice(txKeyFromSuggestionKey(key).length);
+}
+
+/** Stored dismissed list → entries; accepts the older plain-key format. */
+export function normalizeDismissed(raw: unknown): DismissedEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item): DismissedEntry[] => {
+    if (isSuggestionKey(item)) return [{ key: item }];
+    const e = item as Partial<DismissedEntry> | null;
+    if (!e || !isSuggestionKey(e.key)) return [];
+    return [{ key: e.key, ...(typeof e.txId === 'string' && { txId: e.txId }), ...(typeof e.txHash === 'string' && { txHash: e.txHash }) }];
+  });
 }
 
 /** The owning transaction's key from a suggestion key (part before the first separator). */
@@ -96,9 +134,12 @@ export function makeSuggestion(
   value: string,
   transfer: boolean,
   at: number,
+  identity: TxIdentityFields = {},
 ): Suggestion {
   const txKey = txKeyOf(walletId, fp);
   return {
+    ...(identity.txId && { txId: identity.txId }),
+    ...(identity.txHash && { txHash: identity.txHash }),
     key: suggestionKey(txKey, kind, value),
     txKey,
     walletId,
@@ -183,18 +224,22 @@ export function removeSuggestion(list: Suggestion[], key: string): Suggestion[] 
   return list.filter((i) => i.key !== key);
 }
 
-/** Number of distinct transactions represented by a suggestion list. */
-export function distinctTransactions(list: Suggestion[]): number {
-  return new Set(list.map((s) => s.txKey)).size;
+/** Identity of the owning transaction: its Spendee uuid when known, else its txKey. */
+export function groupKeyOf(s: Pick<Suggestion, 'txKey' | 'txId'>): string {
+  return s.txId ? `i:${s.txId}` : s.txKey;
 }
 
-/** Group suggestions by their owning transaction. */
+/** Number of distinct transactions represented by a suggestion list. */
+export function distinctTransactions(list: Suggestion[]): number {
+  return new Set(list.map(groupKeyOf)).size;
+}
+
+/** Group suggestions by their owning transaction (see `groupKeyOf`). */
 export function groupByTransaction(list: Suggestion[]): Map<string, Suggestion[]> {
   const map = new Map<string, Suggestion[]>();
   for (const s of list) {
-    const arr = map.get(s.txKey) ?? [];
-    arr.push(s);
-    map.set(s.txKey, arr);
+    const key = groupKeyOf(s);
+    map.set(key, [...(map.get(key) ?? []), s]);
   }
   return map;
 }

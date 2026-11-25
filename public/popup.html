@@ -69,6 +69,15 @@
       .dot[data-state="idle"] { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.16); }
       .dot[data-state="off"] { background: var(--danger); box-shadow: 0 0 0 3px rgba(229, 72, 77, 0.16); }
 
+      /* Learn result */
+      .learn-result { position: relative; margin: 10px 0 12px; padding: 10px 30px 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--muted); }
+      .learn-result[data-tone="success"] { border-left-color: var(--brand); background: var(--brand-soft); }
+      .learn-title { font-weight: 650; margin-bottom: 2px; }
+      #learn-result-details div { color: var(--muted); font-size: 12px; line-height: 1.4; margin-top: 2px; }
+      .learn-warning { margin-top: 8px; padding: 7px 9px; border-radius: 8px; font-size: 12px; line-height: 1.4; background: rgba(245, 158, 11, 0.12); color: inherit; border: 1px solid rgba(245, 158, 11, 0.35); }
+      .learn-close { position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; cursor: pointer; }
+      .learn-close:hover { color: var(--text); background: var(--surface-2); }
+
       /* Queue hero card */
       .queue {
         background: linear-gradient(180deg, var(--brand-soft), transparent), var(--surface);
@@ -175,6 +184,13 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15"/></svg>
         Refresh categories
       </button>
+    </div>
+
+    <div class="learn-result" id="learn-result" role="status" hidden>
+      <button class="learn-close" id="learn-result-close" title="Dismiss" aria-label="Dismiss">×</button>
+      <div class="learn-title" id="learn-result-title"></div>
+      <div id="learn-result-details"></div>
+      <div class="learn-warning" id="learn-result-warning" hidden></div>
     </div>
 
     <div class="catalog">
