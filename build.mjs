@@ -15,6 +15,7 @@ const entryPoints = [
   path.join(root, 'src/content.ts'),
   path.join(root, 'src/popup.ts'),
   path.join(root, 'src/options.ts'),
+  path.join(root, 'src/main-world.ts'),
 ];
 
 // Content scripts and the classic MV3 service worker are not ES modules, so we

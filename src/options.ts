@@ -665,6 +665,10 @@ function renderConfig(s: Settings): void {
   const cross = $<HTMLInputElement>('cfg-cross-wallet');
   if (cross) cross.checked = s.crossWalletMatching;
   $('cfg-cross-wallet-state')!.textContent = s.crossWalletMatching ? 'Enabled' : 'Disabled';
+
+  const debugIds = $<HTMLInputElement>('cfg-debug-txids');
+  if (debugIds) debugIds.checked = s.debugTxIds;
+  $('cfg-debug-txids-state')!.textContent = s.debugTxIds ? 'Enabled' : 'Disabled';
 }
 
 async function updateSettings(patch: Partial<Settings>): Promise<void> {
@@ -697,6 +701,9 @@ function initConfig(): void {
   );
   $('cfg-cross-wallet')?.addEventListener('change', (e) =>
     void updateSettings({ crossWalletMatching: (e.target as HTMLInputElement).checked }),
+  );
+  $('cfg-debug-txids')?.addEventListener('change', (e) =>
+    void updateSettings({ debugTxIds: (e.target as HTMLInputElement).checked }),
   );
 }
 

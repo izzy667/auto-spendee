@@ -34,6 +34,9 @@ import { defaultSettings, type Settings } from './settings';
 import { getStore, setStore } from './storage';
 import { involvesTransfer, type Transaction } from './types';
 import { closeDebugPanel, showDebugPanel } from './debug-panel';
+import { haltedReason, UnsupportedFormatError } from './format-guard';
+import { makeTxDebugLine, txDebugInfo, type TxDebugInfo } from './tx-debug';
+import { duplicateOrdinals, resolveReactIds } from './tx-identity';
 
 const MARK = 'data-auto-spendee';
 
@@ -370,8 +373,10 @@ function fitCategoryPill(badge: HTMLElement): void {
   }
 }
 
-function renderRow(row: HTMLElement, tx: Transaction): void {
-  row.querySelectorAll(`[${MARK}="badge"]`).forEach((b) => b.remove());
+function renderRow(row: HTMLElement, tx: Transaction, debug?: TxDebugInfo | null): void {
+  // `debug` undefined keeps the current debug line; null removes it.
+  const stale = debug === undefined ? `[${MARK}="badge"]` : `[${MARK}="badge"], [${MARK}="txdebug"]`;
+  row.querySelectorAll(stale).forEach((b) => b.remove());
   const key = txKeyFor(tx);
   const categoryBadge = makeCategoryBadge(tx);
   categoryBadge.dataset.asRow = key;
@@ -385,15 +390,16 @@ function renderRow(row: HTMLElement, tx: Transaction): void {
     labelsBadge.dataset.asRow = key;
     labelsHost(row, tx)?.appendChild(labelsBadge);
   }
+  if (debug) (labelsHost(row, tx) ?? catHost)?.appendChild(makeTxDebugLine(debug, MARK));
 }
 
 function clearBadges(): void {
-  document.querySelectorAll(`[${MARK}="badge"]`).forEach((b) => b.remove());
+  document.querySelectorAll(`[${MARK}="badge"], [${MARK}="txdebug"]`).forEach((b) => b.remove());
 }
 
 function annotate(): void {
   scheduled = false;
-  if (!isTransactionsPage()) return;
+  if (haltedReason() || !isTransactionsPage()) return;
   const walletId = currentWalletId();
   if (!walletId) return;
 
@@ -409,17 +415,25 @@ function annotate(): void {
     // emptied node that is no longer a transaction row — it never comes back
     // through collectTransactionRows, so remove any badge not inside a live row.
     const rowElements = rows.map((r) => r.element);
-    document.querySelectorAll<HTMLElement>(`[${MARK}="badge"]`).forEach((badge) => {
+    document.querySelectorAll<HTMLElement>(`[${MARK}="badge"], [${MARK}="txdebug"]`).forEach((badge) => {
       if (!rowElements.some((el) => el.contains(badge))) badge.remove();
     });
-    for (const { element, transaction } of rows) {
+    const ids = settings.debugTxIds ? resolveReactIds(rowElements) : null;
+    const dups = ids ? duplicateOrdinals(rows.map((r) => r.transaction)) : [];
+    rows.forEach(({ element, transaction }, i) => {
+      const debug = ids ? txDebugInfo(transaction, ids.get(element), dups[i]) : null;
       // Re-render if the badge is missing OR stale (the row's DOM node was reused
       // by the app for a different transaction — a common React reconciliation).
       const existing = element.querySelector<HTMLElement>(`[${MARK}="badge"]`);
-      if (existing && existing.dataset.asRow === txKeyFor(transaction)) continue;
-      renderRow(element, transaction);
-    }
+      const debugLine = element.querySelector<HTMLElement>(`[${MARK}="txdebug"]`);
+      const debugFresh = (debugLine?.dataset.asSig ?? '') === (debug?.signature ?? '');
+      if (existing && existing.dataset.asRow === txKeyFor(transaction) && debugFresh) return;
+      renderRow(element, transaction, debug);
+    });
     if (settings.autoApprove) void autoApprove(rows);
+  } catch (error) {
+    if (!(error instanceof UnsupportedFormatError)) throw error;
+    clearBadges();
   } finally {
     observer?.observe(document.documentElement, { childList: true, subtree: true });
   }

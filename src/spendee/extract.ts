@@ -8,6 +8,7 @@
 // their "To <wallet>" destination.
 
 import { AMOUNT_RE, DATE_HEADER_RE, baseLabelText, delay, directText, isVisible, normalize } from './dom';
+import { assertNotHalted, assertSupportedDates } from './format-guard';
 import { TRANSFER_CATEGORY_ID, type Transaction, type TxFingerprint } from './types';
 
 /** A transaction paired with the DOM row element it was read from. */
@@ -190,6 +191,7 @@ function extractRow(row: HTMLElement, date: string, indexInGroup: number): Trans
  * element, in visual (top-to-bottom) order. Read-only.
  */
 export function collectTransactionRows(): TransactionRow[] {
+  assertNotHalted();
   const headers = collectDateHeaders();
   const seen = new Set<HTMLElement>();
   const rows = collectRowElements()
@@ -197,9 +199,14 @@ export function collectTransactionRows(): TransactionRow[] {
     .map((row) => ({ row, top: row.getBoundingClientRect().top }))
     .sort((a, b) => a.top - b.top);
 
+  const dates = rows.map(({ top }) => dateForTop(top, headers));
+  assertSupportedDates(
+    rows.map((r) => r.row),
+    dates,
+  );
   const groupCounts = new Map<string, number>();
-  return rows.map(({ row, top }) => {
-    const date = dateForTop(top, headers);
+  return rows.map(({ row }, i) => {
+    const date = dates[i];
     const indexInGroup = groupCounts.get(date) ?? 0;
     groupCounts.set(date, indexInGroup + 1);
     return { element: row, transaction: extractRow(row, date, indexInGroup) };

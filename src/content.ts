@@ -36,15 +36,25 @@ import {
 } from './spendee/review';
 import { getRules, getStore, saveCatalog, saveModel, setStore } from './spendee/storage';
 import { involvesTransfer } from './spendee/types';
+import { haltedReason } from './spendee/format-guard';
 
 console.log('[Auto Spendee] Content script loaded on', location.href);
 
 // Background preview overlay: annotate rows with the predicted category.
 void startAutoClassifier();
 
+function errorResponse(error: unknown): ContentResponse {
+  return { type: 'ERROR', ok: false, message: error instanceof Error ? error.message : String(error) };
+}
+
 chrome.runtime.onMessage.addListener(
   (message: PopupRequest, _sender, sendResponse: (response: ContentResponse) => void) => {
     const kind = (message as { type?: unknown } | undefined)?.type;
+    const halted = haltedReason();
+    if (halted && kind !== 'PING') {
+      sendResponse({ type: 'ERROR', ok: false, message: `Auto Spendee stopped: ${halted}` });
+      return false;
+    }
     try {
       switch (message?.type) {
         case 'PING':
@@ -64,7 +74,7 @@ chrome.runtime.onMessage.addListener(
           (async () => {
             await loadAllRows();
             sendResponse({ type: 'SCAN_RESULT', ok: true, transactions: extractTransactions() });
-          })();
+          })().catch((error: unknown) => sendResponse(errorResponse(error)));
           return true;
         }
 
@@ -86,7 +96,7 @@ chrome.runtime.onMessage.addListener(
             } finally {
               endProcessingOverlay();
             }
-          })();
+          })().catch((error: unknown) => sendResponse(errorResponse(error)));
           return true;
         }
 
@@ -99,7 +109,7 @@ chrome.runtime.onMessage.addListener(
             await loadAllRows();
             const changes = planChanges(extractTransactions(), await getRules());
             sendResponse({ type: 'PLAN_RESULT', ok: true, changes });
-          })();
+          })().catch((error: unknown) => sendResponse(errorResponse(error)));
           return true;
         }
 
@@ -123,7 +133,7 @@ chrome.runtime.onMessage.addListener(
             } finally {
               endProcessingOverlay();
             }
-          })();
+          })().catch((error: unknown) => sendResponse(errorResponse(error)));
           return true;
         }
 
@@ -138,7 +148,7 @@ chrome.runtime.onMessage.addListener(
             const { model, settings } = await getStore();
             const predictions = predictWithModel(extractTransactions(), model, walletId, settings.categorizationThreshold, settings.crossWalletMatching);
             sendResponse({ type: 'CLASSIFY_RESULT', ok: true, predictions });
-          })();
+          })().catch((error: unknown) => sendResponse(errorResponse(error)));
           return true;
         }
 
@@ -158,7 +168,7 @@ chrome.runtime.onMessage.addListener(
               approvedTotal: distinctTransactions(store.approved),
               declinedTotal: distinctTransactions(store.declined),
             });
-          })();
+          })().catch((error: unknown) => sendResponse(errorResponse(error)));
           return true;
         }
 
@@ -229,7 +239,7 @@ chrome.runtime.onMessage.addListener(
             const fresh = await getStore();
             await setStore({ ...fresh, approved: fresh.approved.filter((s) => !done.has(s.txKey)) });
             sendResponse({ type: 'PROCESS_RESULT', ok: true, processed, failed, outcomes, aborted });
-          })();
+          })().catch((error: unknown) => sendResponse(errorResponse(error)));
           return true;
         }
 
@@ -245,7 +255,7 @@ chrome.runtime.onMessage.addListener(
               outcomes.push({ change, ok: result.ok, message: result.message });
             }
             sendResponse({ type: 'APPLY_RESULT', ok: true, outcomes });
-          })();
+          })().catch((error: unknown) => sendResponse(errorResponse(error)));
           return true;
         }
 

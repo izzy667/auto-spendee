@@ -17,6 +17,8 @@ export interface Settings {
   transferCategorization: boolean;
   /** When off, the classifier uses only patterns learned on the current wallet. */
   crossWalletMatching: boolean;
+  /** Debug: show the React uuid and content hash under each transaction. */
+  debugTxIds: boolean;
 }
 
 export function defaultSettings(): Settings {
@@ -26,6 +28,7 @@ export function defaultSettings(): Settings {
     autoApproveThreshold: 0.97,
     transferCategorization: true,
     crossWalletMatching: true,
+    debugTxIds: false,
   };
 }
 
@@ -44,5 +47,6 @@ export function normalizeSettings(raw: Partial<Settings> | undefined): Settings 
     autoApproveThreshold: clampThreshold(raw?.autoApproveThreshold ?? d.autoApproveThreshold),
     transferCategorization: raw?.transferCategorization ?? d.transferCategorization,
     crossWalletMatching: raw?.crossWalletMatching ?? d.crossWalletMatching,
+    debugTxIds: raw?.debugTxIds ?? d.debugTxIds,
   };
 }

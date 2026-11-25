@@ -233,6 +233,16 @@
             <span class="config-val" id="cfg-cross-wallet-state">Enabled</span>
           </div>
         </div>
+        <div class="config-row">
+          <div>
+            <div class="config-title">Debug: transaction identity</div>
+            <div class="muted">Show a line under each transaction with its Spendee id (read from the page), the content hash (date + amount + note) and the date as a unix timestamp. Red = id not found or amount mismatch.</div>
+          </div>
+          <div class="config-control">
+            <input type="checkbox" id="cfg-debug-txids" />
+            <span class="config-val" id="cfg-debug-txids-state">Disabled</span>
+          </div>
+        </div>
       </div>
     </section>
 
