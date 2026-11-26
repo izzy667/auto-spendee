@@ -19,6 +19,8 @@ export interface Settings {
   crossWalletMatching: boolean;
   /** Debug: show the React uuid and content hash under each transaction. */
   debugTxIds: boolean;
+  /** Give the whole "none" (no match) box an orange background. */
+  highlightNoMatch: boolean;
 }
 
 export function defaultSettings(): Settings {
@@ -29,6 +31,7 @@ export function defaultSettings(): Settings {
     transferCategorization: true,
     crossWalletMatching: true,
     debugTxIds: false,
+    highlightNoMatch: false,
   };
 }
 
@@ -48,5 +51,6 @@ export function normalizeSettings(raw: Partial<Settings> | undefined): Settings 
     transferCategorization: raw?.transferCategorization ?? d.transferCategorization,
     crossWalletMatching: raw?.crossWalletMatching ?? d.crossWalletMatching,
     debugTxIds: raw?.debugTxIds ?? d.debugTxIds,
+    highlightNoMatch: raw?.highlightNoMatch ?? d.highlightNoMatch,
   };
 }

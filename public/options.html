@@ -241,6 +241,16 @@
         </div>
         <div class="config-row">
           <div>
+            <div class="config-title">Highlight unmatched transactions</div>
+            <div class="muted">Give the whole “none” box (no confident suggestion) an orange background so unclassified transactions stand out in the list.</div>
+          </div>
+          <div class="config-control">
+            <input type="checkbox" id="cfg-highlight-none" />
+            <span class="config-val" id="cfg-highlight-none-state">Disabled</span>
+          </div>
+        </div>
+        <div class="config-row">
+          <div>
             <div class="config-title">Debug: transaction identity</div>
             <div class="muted">Show a line under each transaction with its Spendee id (read from the page), the content hash (date + amount + note) and the date as a unix timestamp. Red = id not found or amount mismatch.</div>
           </div>

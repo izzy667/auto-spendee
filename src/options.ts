@@ -682,6 +682,10 @@ function renderConfig(s: Settings): void {
   const debugIds = $<HTMLInputElement>('cfg-debug-txids');
   if (debugIds) debugIds.checked = s.debugTxIds;
   $('cfg-debug-txids-state')!.textContent = s.debugTxIds ? 'Enabled' : 'Disabled';
+
+  const highlight = $<HTMLInputElement>('cfg-highlight-none');
+  if (highlight) highlight.checked = s.highlightNoMatch;
+  $('cfg-highlight-none-state')!.textContent = s.highlightNoMatch ? 'Enabled' : 'Disabled';
 }
 
 async function updateSettings(patch: Partial<Settings>): Promise<void> {
@@ -717,6 +721,9 @@ function initConfig(): void {
   );
   $('cfg-debug-txids')?.addEventListener('change', (e) =>
     void updateSettings({ debugTxIds: (e.target as HTMLInputElement).checked }),
+  );
+  $('cfg-highlight-none')?.addEventListener('change', (e) =>
+    void updateSettings({ highlightNoMatch: (e.target as HTMLInputElement).checked }),
   );
 }
 

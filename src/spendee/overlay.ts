@@ -137,6 +137,8 @@ function logoImg(): HTMLElement {
 
 /** Light box wrapping the overlay so it stands apart from the row. */
 const BADGE_BOX = 'margin-top:8px;background:rgba(107,114,128,0.08);padding:4px 8px;border-radius:8px;';
+const NO_MATCH_BG = 'rgba(253,186,116,0.3)';
+const NO_MATCH_TEXT = '#7c2d12';
 
 /** State-coloured chip holding just the suggestion text (no buttons inside).
  *  Categories show the full name (no leading arrow, kept on one line — the font
@@ -355,6 +357,10 @@ function makeCategoryBadge(tx: Transaction, review: RowReview): HTMLElement {
         : 'No confident suggestion — trash to exclude from learning';
       if (dismissed) {
         text.style.textDecoration = 'line-through';
+      } else if (settings.highlightNoMatch) {
+        badge.style.background = NO_MATCH_BG;
+        text.style.color = NO_MATCH_TEXT;
+        text.style.fontWeight = '700';
       } else {
         text.style.color = '#a16207'; // dark yellow — draws the eye to unclassified rows
         text.style.fontWeight = '700';
