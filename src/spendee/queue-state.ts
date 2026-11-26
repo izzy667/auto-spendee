@@ -13,12 +13,14 @@ export interface Queues {
   dismissed: DismissedEntry[];
 }
 
-/** Suggestion suffixes (kind ␟ value) each queue holds for one row. */
+/** Suggestion suffixes (kind ␟ value) each queue holds for one row, plus the queued entries. */
 export interface RowReview {
   ref: RowRef;
   approved: Set<string>;
   declined: Set<string>;
   dismissed: Set<string>;
+  approvedEntries: Suggestion[];
+  declinedEntries: Suggestion[];
 }
 
 /** Entries whose stored identity should be refreshed, by entry key. */
@@ -48,6 +50,8 @@ export function reviewRows(q: Queues, refs: readonly RowRef[]): { rows: RowRevie
     approved: suffixes(a.approved.get(i)),
     declined: suffixes(a.declined.get(i)),
     dismissed: suffixes(a.dismissed.get(i)),
+    approvedEntries: a.approved.get(i) ?? [],
+    declinedEntries: a.declined.get(i) ?? [],
   }));
   const patch = {
     approved: byKey(identityUpdates(a.approved, refs)),
@@ -80,6 +84,32 @@ export function stateOf(row: RowReview, kind: SuggestionKind, value: string): Re
 /** The whole transaction is ignored (dismissed with an empty value). */
 export function isTxIgnored(row: RowReview): boolean {
   return row.dismissed.has(suggestionSuffix('category', ''));
+}
+
+/** Approved entries first, then declined. */
+function queuedOf(row: RowReview): Suggestion[] {
+  return [...row.approvedEntries, ...row.declinedEntries];
+}
+
+/** The queued category entry to display: the one for `proposed` if queued, else any other queued one. */
+export function queuedCategory(row: RowReview, proposed: string | undefined): Suggestion | undefined {
+  const categories = queuedOf(row).filter((e) => e.kind === 'category');
+  return categories.find((e) => e.value === proposed) ?? categories[0];
+}
+
+/** Queued label entries the current proposal no longer contains. */
+export function queuedExtraLabels(row: RowReview, proposed: readonly string[]): Suggestion[] {
+  const seen = new Set<string>();
+  return queuedOf(row).filter((e) => e.kind === 'label' && !proposed.includes(e.value) && !seen.has(e.value) && seen.add(e.value));
+}
+
+/**
+ * Approved entries of a row that should be dropped: all of them when the whole
+ * transaction is ignored, else auto-approved categories the classifier no longer proposes.
+ */
+export function staleApprovals(row: RowReview, proposed: string | undefined): Suggestion[] {
+  if (isTxIgnored(row)) return row.approvedEntries;
+  return row.approvedEntries.filter((e) => e.auto && e.kind === 'category' && e.value !== proposed);
 }
 
 /** Changes whenever the row's identity or any of its review states changes. */

@@ -8,26 +8,21 @@
 // skips anything under that marker (see cellsOf), so the overlay never affects
 // extraction, learning, or editing.
 
-import { ruleSuggestion, type Rule } from './classify';
+import type { Rule } from './classify';
 import { directText, normalize } from './dom';
 import { collectTransactionRows } from './extract';
-import {
-  classifyWithModel,
-  emptyModel,
-  explainClassification,
-  outcomeToChange,
-  type ClassifierModel,
-  type ClassifyOutcome,
-} from './learn';
-import type { TxChange } from './types';
+import { emptyModel, explainClassification, type ClassifierModel } from './learn';
 import { currentWalletId, isTransactionsPage } from './messages';
 import { fingerprintOf, makeSuggestion, upsertSuggestion, type Suggestion, type SuggestionKind } from './review';
 import {
   applyIdentityPatch,
   isTxIgnored,
   patchSize,
+  queuedCategory,
+  queuedExtraLabels,
   reviewRows,
   reviewSignature,
+  staleApprovals,
   stateOf,
   toggleReview,
   type IdentityPatch,
@@ -38,7 +33,14 @@ import {
 } from './queue-state';
 import { defaultSettings, type Settings } from './settings';
 import { getStore, setStore } from './storage';
-import { involvesTransfer, type Transaction } from './types';
+import type { Transaction } from './types';
+import {
+  isSuppressedTransfer,
+  proposedCategoryValue,
+  suggestFor as suggestOf,
+  type SuggestContext,
+  type SuggestionResult,
+} from './suggest';
 import { closeDebugPanel, showDebugPanel } from './debug-panel';
 import { haltedReason, UnsupportedFormatError } from './format-guard';
 import { makeTxDebugLine, txDebugInfo, type TxDebugInfo } from './tx-debug';
@@ -56,7 +58,7 @@ let scheduled = false;
 let observer: MutationObserver | null = null;
 let abortRequested = false;
 let processingOverlay: HTMLElement | null = null;
-let savingIdentities = false;
+let committing = false;
 
 type State = ReviewState;
 
@@ -190,14 +192,16 @@ function buttonGroup(state: State): HTMLElement {
 }
 
 /** One label suggestion: pill + its buttons on the same line (buttons outside the pill). */
-function makeLabelUnit(value: string, state: State): HTMLElement {
+function makeLabelUnit(value: string, state: State, stale = false): HTMLElement {
   const unit = document.createElement('span');
   unit.setAttribute(MARK, 'unit');
   unit.dataset.asKind = 'label';
   unit.dataset.asValue = value;
   unit.dataset.asTransfer = '';
   unit.style.cssText = 'display:inline-flex;align-items:center;gap:4px;';
-  unit.append(pillText('label', value, state), buttonGroup(state));
+  const pill = pillText('label', value, state);
+  if (stale) pill.title = `${value} — queued earlier; the classifier no longer suggests this label`;
+  unit.append(pill, buttonGroup(state));
   return unit;
 }
 
@@ -253,13 +257,23 @@ function confidenceBar(confidence: number): HTMLElement {
   return bar;
 }
 
-/** The suggested change for a transaction: a matching manual rule (Layer 0)
- *  overrides the learned classifier; otherwise the model decides. */
-function suggestFor(tx: Transaction): { change: TxChange | null; source: 'rule' | 'model'; rule?: string; outcome?: ClassifyOutcome } {
-  const ruled = ruleSuggestion(tx, rules);
-  if (ruled) return { change: ruled.change, source: 'rule', rule: ruled.rule.description };
-  const outcome = classifyWithModel(tx, model, currentWallet ?? '', settings.categorizationThreshold, settings.crossWalletMatching);
-  return { change: outcomeToChange(tx, outcome), source: 'model', outcome };
+function suggestionContext(): SuggestContext {
+  return { model, rules, settings, walletId: currentWallet ?? '' };
+}
+
+function suggestFor(tx: Transaction): SuggestionResult {
+  return suggestOf(tx, suggestionContext());
+}
+
+/** Marks a queued suggestion that differs from what the classifier proposes now. */
+function queuedTag(proposed: string | undefined): HTMLElement {
+  const tag = document.createElement('span');
+  tag.setAttribute(MARK, 'queuedtag');
+  tag.textContent = 'queued earlier';
+  tag.title = `Queued earlier; the classifier now ${proposed ? `suggests ${proposed}` : 'proposes no change'}`;
+  tag.style.cssText =
+    'font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;padding:1px 5px;border-radius:6px;background:rgba(234,179,8,0.18);color:#a16207;align-self:flex-start;';
+  return tag;
 }
 
 /** Bind the badge's trash to a transaction-level ignore (empty value); returns whether it is ignored. */
@@ -274,8 +288,7 @@ function makeTxDismissable(badge: HTMLElement, review: RowReview): boolean {
 function makeCategoryBadge(tx: Transaction, review: RowReview): HTMLElement {
   const s = suggestFor(tx);
   const change = s.change;
-  // With transfer categorization off, nothing that creates or edits a transfer is shown.
-  const suppressedTransfer = !settings.transferCategorization && involvesTransfer(tx, change);
+  const suppressedTransfer = isSuppressedTransfer(tx, change, settings);
 
   const badge = document.createElement('div');
   badge.setAttribute(MARK, 'badge');
@@ -286,20 +299,25 @@ function makeCategoryBadge(tx: Transaction, review: RowReview): HTMLElement {
   head.append(logoImg());
 
   const txIgnored = isTxIgnored(review);
-  const value = txIgnored || suppressedTransfer ? undefined : change?.transfer ? change.transfer.toWallet : change?.category;
+  const proposed = txIgnored ? undefined : proposedCategoryValue(tx, s, settings);
+  // Anything already queued for this row stays visible, even if the classifier now proposes otherwise.
+  const queued = txIgnored ? undefined : queuedCategory(review, proposed);
+  const stale = !!queued && queued.value !== proposed;
+  const value = queued?.value ?? proposed;
 
   if (value) {
     const state = stateOf(review, 'category', value);
     badge.dataset.asKind = 'category';
     badge.dataset.asValue = value;
-    badge.dataset.asTransfer = change?.transfer ? '1' : '';
+    badge.dataset.asTransfer = (queued && stale ? queued.transfer : !!change?.transfer) ? '1' : '';
     head.append(pillText('category', value, state));
     const actions = buttonGroup(state);
     if (s.source === 'model') actions.append(debugButton()); // ? shares the buttons line
-    if (s.source === 'rule') actions.append(ruleTag(s.rule)); // "rule" tag shares the buttons line
+    if (s.source === 'rule' && !stale) actions.append(ruleTag(s.rule)); // "rule" tag shares the buttons line
     // Confidence meter on top — only the model carries a confidence (rules are deterministic).
-    if (s.source === 'model' && s.outcome) badge.append(confidenceBar(s.outcome.confidence));
+    if (s.source === 'model' && s.outcome && !stale) badge.append(confidenceBar(s.outcome.confidence));
     badge.append(head, actions);
+    if (stale) badge.append(queuedTag(proposed));
   } else {
     const text = document.createElement('span');
     text.style.cssText = 'color:#6b7280;font-size:11px;font-weight:600;';
@@ -354,17 +372,17 @@ function makeCategoryBadge(tx: Transaction, review: RowReview): HTMLElement {
   return badge;
 }
 
-/** Note column: one pill (+ its buttons) per suggested label. */
+/** Note column: one pill (+ its buttons) per suggested label, plus labels queued earlier. */
 function makeLabelsBadge(tx: Transaction, review: RowReview): HTMLElement | null {
   if (isTxIgnored(review)) return null;
   const { change } = suggestFor(tx);
   const labels = change?.labels ?? [];
-  if (labels.length === 0) return null;
+  const extra = queuedExtraLabels(review, labels);
+  if (labels.length === 0 && extra.length === 0) return null;
   const badge = emptyBadge();
   badge.append(logoImg());
-  for (const label of labels) {
-    badge.append(makeLabelUnit(label, stateOf(review, 'label', label)));
-  }
+  for (const label of labels) badge.append(makeLabelUnit(label, stateOf(review, 'label', label)));
+  for (const { value } of extra) badge.append(makeLabelUnit(value, stateOf(review, 'label', value), true));
   return badge;
 }
 
@@ -408,16 +426,63 @@ function clearBadges(): void {
   document.querySelectorAll(`[${MARK}="badge"], [${MARK}="txdebug"]`).forEach((b) => b.remove());
 }
 
-/** Store the current uuid/hash on queue entries matched to on-screen rows (upgrades legacy entries). */
-async function saveIdentities(patch: IdentityPatch): Promise<void> {
-  if (savingIdentities || patchSize(patch) === 0) return;
-  savingIdentities = true;
+/** Queue writes decided by one annotation pass, saved together so they cannot overwrite each other. */
+interface PassWrites {
+  add: Suggestion[];
+  remove: Set<string>;
+  patch: IdentityPatch;
+}
+
+/**
+ * Drop stale approvals (see `staleApprovals`) and auto-approve confident category
+ * suggestions for rows with nothing else queued. Nothing reaches Spendee until "Process approved".
+ */
+function planQueueWrites(rows: readonly IdentifiedRow[], reviews: readonly RowReview[], patch: IdentityPatch): PassWrites {
+  const add: Suggestion[] = [];
+  const remove = new Set<string>();
+  rows.forEach(({ transaction }, index) => {
+    const review = reviews[index];
+    const s = suggestFor(transaction);
+    const proposed = isTxIgnored(review) ? undefined : proposedCategoryValue(transaction, s, settings);
+    const stale = staleApprovals(review, proposed);
+    stale.forEach((e) => remove.add(e.key));
+    if (!settings.autoApprove || !proposed || !currentWallet) return;
+    const keptCategory = [...review.approvedEntries, ...review.declinedEntries].some((e) => e.kind === 'category' && !stale.includes(e));
+    if (keptCategory || stateOf(review, 'category', proposed) === 'dismissed') return;
+    // A matching manual rule is deterministic (Layer 0); the model must clear the auto-approve threshold.
+    if (s.source === 'model' && (!s.outcome || s.outcome.confidence < settings.autoApproveThreshold)) return;
+    const suggestion = makeSuggestion(
+      currentWallet,
+      fingerprintOf(transaction),
+      { note: transaction.note, amount: transaction.amount, fromCategory: transaction.categoryName },
+      'category',
+      proposed,
+      !!s.change?.transfer,
+      Date.now(),
+      identityOf(review),
+    );
+    add.push({ ...suggestion, auto: true });
+  });
+  return { add, remove, patch };
+}
+
+async function saveQueueWrites(writes: PassWrites, rows: readonly IdentifiedRow[]): Promise<void> {
+  if (committing || (writes.add.length === 0 && writes.remove.size === 0 && patchSize(writes.patch) === 0)) return;
+  committing = true;
   try {
     const store = await getStore();
-    await setStore({ ...store, ...applyIdentityPatch(store, patch) });
+    const patched = applyIdentityPatch(store, writes.patch);
+    let approved = patched.approved.filter((e) => !writes.remove.has(e.key));
+    for (const s of writes.add) approved = upsertSuggestion(approved, s);
+    queues = { ...patched, approved };
+    await setStore({ ...store, ...queues });
   } finally {
-    savingIdentities = false;
+    committing = false;
   }
+  const fresh = reviewRows(queues, refsOf(rows)).rows;
+  observer?.disconnect();
+  rows.forEach((r, i) => renderRow(r.element, r.transaction, fresh[i]));
+  observer?.observe(document.documentElement, { childList: true, subtree: true });
 }
 
 function annotate(): void {
@@ -455,55 +520,13 @@ function annotate(): void {
       if (existing && existing.dataset.asRow === reviewSignature(reviews[i]) && debugFresh) return;
       renderRow(element, transaction, reviews[i], debug);
     });
-    if (settings.autoApprove) void autoApprove(identified, reviews);
-    void saveIdentities(patch);
+    void saveQueueWrites(planQueueWrites(identified, reviews, patch), identified);
   } catch (error) {
     if (!(error instanceof UnsupportedFormatError)) throw error;
     clearBadges();
   } finally {
     observer?.observe(document.documentElement, { childList: true, subtree: true });
   }
-}
-
-/** Queue confident category suggestions that are still pending (nothing is applied
- *  to Spendee until "Process approved"); idempotent across annotation passes. */
-async function autoApprove(rows: readonly IdentifiedRow[], reviews: readonly RowReview[]): Promise<void> {
-  if (!currentWallet) return;
-  const additions: { index: number; suggestion: Suggestion }[] = [];
-  rows.forEach(({ transaction }, index) => {
-    if (isTxIgnored(reviews[index])) return;
-    const s = suggestFor(transaction);
-    const change = s.change;
-    if (!change || !currentWallet) return;
-    if (!settings.transferCategorization && involvesTransfer(transaction, change)) return;
-    const value = change.transfer ? change.transfer.toWallet : change.category;
-    if (!value) return; // labels are never auto-approved
-    // A matching manual rule is deterministic (Layer 0) → always eligible; the model
-    // must clear the auto-approve threshold.
-    if (s.source === 'model' && (!s.outcome || s.outcome.confidence < settings.autoApproveThreshold)) return;
-    if (stateOf(reviews[index], 'category', value) !== 'pending') return;
-    const suggestion = makeSuggestion(
-      currentWallet,
-      fingerprintOf(transaction),
-      { note: transaction.note, amount: transaction.amount, fromCategory: transaction.categoryName },
-      'category',
-      value,
-      !!change.transfer,
-      Date.now(),
-      identityOf(reviews[index]),
-    );
-    additions.push({ index, suggestion });
-  });
-  if (additions.length === 0) return;
-  const store = await getStore();
-  let approved = store.approved;
-  for (const a of additions) approved = upsertSuggestion(approved, a.suggestion);
-  await setStore({ ...store, approved });
-  queues = { ...queues, approved };
-  const fresh = reviewRows(queues, refsOf(rows)).rows;
-  observer?.disconnect();
-  for (const { index } of additions) renderRow(rows[index].element, rows[index].transaction, fresh[index]);
-  observer?.observe(document.documentElement, { childList: true, subtree: true });
 }
 
 function schedule(): void {

@@ -28,6 +28,8 @@ export interface Suggestion {
   txId?: string;
   /** Content hash of the transaction (date, amount, note). */
   txHash?: string;
+  /** Queued by auto-approve rather than by the user. */
+  auto?: boolean;
 }
 
 export interface TxIdentityFields {

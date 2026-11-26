@@ -31,6 +31,8 @@ import { getRules, getStore, saveCatalog, saveModel, setStore } from './spendee/
 import { involvesTransfer } from './spendee/types';
 import { haltedReason } from './spendee/format-guard';
 import { assignToRows, dismissedRef, identifyRows, refsOf, type TxRef } from './spendee/tx-match';
+import { isTxIgnored, reviewRows, staleApprovals } from './spendee/queue-state';
+import { proposedCategoryValue, suggestFor } from './spendee/suggest';
 
 console.log('[Auto Spendee] Content script loaded on', location.href);
 
@@ -185,7 +187,19 @@ chrome.runtime.onMessage.addListener(
             };
             const store = await getStore();
             const initial = identifyRows(walletId, collectTransactionRows());
-            const entries = [...assignToRows(store.approved, refsOf(initial), (s) => s).values()];
+            const ctx = { model: store.model, rules: store.rules, settings: store.settings, walletId };
+            // Never apply what is no longer valid: approvals of ignored transactions and
+            // auto-approvals the classifier no longer proposes are dropped instead.
+            const stale = new Set<string>();
+            const entries = reviewRows(store, refsOf(initial))
+              .rows.map((review, i) => {
+                const tx = initial[i].transaction;
+                const proposed = isTxIgnored(review) ? undefined : proposedCategoryValue(tx, suggestFor(tx, ctx), store.settings);
+                const drop = new Set(staleApprovals(review, proposed));
+                drop.forEach((e) => stale.add(e.key));
+                return review.approvedEntries.filter((e) => !drop.has(e));
+              })
+              .filter((group) => group.length > 0);
             const outcomes: ApplyOutcome[] = [];
             let processed = 0;
             let failed = 0;
@@ -238,7 +252,7 @@ chrome.runtime.onMessage.addListener(
               endProcessingOverlay();
             }
             const fresh = await getStore();
-            await setStore({ ...fresh, approved: fresh.approved.filter((s) => !done.has(s.key)) });
+            await setStore({ ...fresh, approved: fresh.approved.filter((s) => !done.has(s.key) && !stale.has(s.key)) });
             sendResponse({ type: 'PROCESS_RESULT', ok: true, processed, failed, outcomes, aborted });
           })().catch((error: unknown) => sendResponse(errorResponse(error)));
           return true;
