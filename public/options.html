@@ -101,6 +101,20 @@
       th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
       th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
       tbody tr:last-child td { border-bottom: 0; }
+      .tune-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 16px; padding: 14px 0; border-top: 1px solid var(--border); }
+      .tune-item:first-child { border-top: 0; padding-top: 4px; }
+      .tune-note { font-weight: 600; overflow-wrap: anywhere; }
+      .tune-meta { color: var(--muted); font-size: 12.5px; }
+      .tune-meta b { color: var(--text); font-weight: 600; }
+      .tune-actions { display: flex; gap: 6px; align-items: flex-start; }
+      .tune-actions button { padding: 6px 12px; }
+      .tune-field { grid-column: 1 / -1; display: flex; gap: 10px; align-items: baseline; }
+      .tune-label { flex: 0 0 64px; color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+      .tune-field select { min-width: 220px; max-width: 100%; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; }
+      .tune-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+      .tune-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); font-size: 12.5px; cursor: pointer; user-select: none; }
+      .tune-chip input { margin: 0; accent-color: var(--brand); }
+      .tune-chip:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-strong); font-weight: 600; }
       .ignored-table { table-layout: fixed; }
       .ignored-table th, .ignored-table td { padding: 7px 6px; vertical-align: top; overflow-wrap: anywhere; }
       .ignored-table td { font-size: 13px; }
@@ -336,7 +350,7 @@
 
     <section id="tab-tuning">
       <h2>Tuning — declined suggestions <span class="count" id="retrain-count"></span></h2>
-      <p class="muted">Transactions whose suggestion you declined. Correct the category and/or labels and click <b>Queue</b> to send it to the approved queue (then run “Process approved” on the wallet screen), or <b>Reject</b> to drop it. Each correction also nudges the model.</p>
+      <p class="muted">Transactions whose suggestion you declined. Correct the category and/or labels and click <b>Queue</b> to send it to the approved queue (then run “Process approved” on the wallet screen), or <b>Reject</b> to drop it. A queued correction replaces what was learned from that transaction, so suggestions use it right away; it counts once, and if it is never applied, the next Learn restores what Spendee shows.</p>
       <div id="declined"></div>
     </section>
 

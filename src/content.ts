@@ -168,7 +168,8 @@ chrome.runtime.onMessage.addListener(
               const rows = identifyRows(walletId, collectTransactionRows());
               // Dismissed transactions are never learned; earlier learning of them is withdrawn.
               const dismissed = assignToRows(store.dismissed, refsOf(rows), dismissedRef);
-              const identities = rows.map((r, i) => ({ id: r.ref.id, excluded: dismissed.has(i) }));
+              const queued = assignToRows(store.approved, refsOf(rows), (s) => s);
+              const identities = rows.map((r, i) => ({ id: r.ref.id, excluded: dismissed.has(i), deferred: queued.has(i) }));
               const txns = rows.map((r) => r.transaction);
               const { model, stats } = learnModel(txns, walletId, store.model, Date.now(), identities);
               await saveModel(model);

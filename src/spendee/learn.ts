@@ -121,6 +121,8 @@ export interface LearnStats {
   removed: number;
   /** Learnable transactions identified by their Spendee uuid (the rest by content hash). */
   withId: number;
+  /** Waiting for "Process approved"; left as learned before. */
+  deferred: number;
   /** The wallet had patterns learned before the registry existed (may double-count). */
   legacy: boolean;
 }
@@ -128,6 +130,8 @@ export interface LearnStats {
 export interface TxIdentity {
   id?: string;
   excluded?: boolean;
+  /** Has a queued change not yet applied; its current state is not learned. */
+  deferred?: boolean;
 }
 
 /** What a transaction teaches, or null when it must not be learned (uncategorized). */
@@ -141,6 +145,14 @@ function observe(tx: Transaction): Observation | null {
     l: [...new Set(tx.labels.map((l) => normalize(l)).filter(Boolean))],
     a: Number.isFinite(amount) ? amount : null,
   };
+}
+
+const clonePattern = (p: Pattern): Pattern => ({ ...p, amounts: [...p.amounts] });
+
+function applyObservation(cats: WalletPatternSet, labs: WalletPatternSet, o: Observation, sign: 1 | -1): void {
+  const op = sign > 0 ? 'add' : 'remove';
+  cats[op](o.e, o.c, o.a);
+  for (const label of o.l) labs[op](o.e, label, o.a);
 }
 
 /**
@@ -158,23 +170,22 @@ export function learnModel(
   at: number,
   identities: readonly TxIdentity[] = [],
 ): { model: ClassifierModel; stats: LearnStats } {
-  const clone = (p: Pattern): Pattern => ({ ...p, amounts: [...p.amounts] });
-  const categoryPatterns = prev.categoryPatterns.map(clone);
-  const labelPatterns = prev.labelPatterns.map(clone);
+  const categoryPatterns = prev.categoryPatterns.map(clonePattern);
+  const labelPatterns = prev.labelPatterns.map(clonePattern);
   const cats = new WalletPatternSet(walletId, categoryPatterns, MAX_AMOUNTS);
   const labs = new WalletPatternSet(walletId, labelPatterns, MAX_AMOUNTS);
   const registry = new RegistryView(prev.registry?.[walletId]);
   const legacy = registry.size === 0 && prev.categoryPatterns.some((p) => p.walletId === walletId);
 
-  const apply = (o: Observation, sign: 1 | -1) => {
-    const op = sign > 0 ? 'add' : 'remove';
-    cats[op](o.e, o.c, o.a);
-    for (const label of o.l) labs[op](o.e, label, o.a);
-  };
+  const apply = (o: Observation, sign: 1 | -1) => applyObservation(cats, labs, o, sign);
 
-  const stats = { added: 0, changed: 0, unchanged: 0, removed: 0, withId: 0, transactions: 0 };
+  const stats = { added: 0, changed: 0, unchanged: 0, removed: 0, withId: 0, transactions: 0, deferred: 0 };
   transactions.forEach((tx, i) => {
-    const { id, excluded } = identities[i] ?? {};
+    const { id, excluded, deferred } = identities[i] ?? {};
+    if (deferred && !excluded) {
+      stats.deferred += 1;
+      return;
+    }
     const hash = txHash(tx);
     const found = registry.find(id, hash);
     const key = id ? idKey(id) : (found?.key ?? hashKey(hash));
@@ -257,42 +268,58 @@ export function mergeModels(a: ClassifierModel, b: ClassifierModel): ClassifierM
   };
 }
 
+export interface Correction {
+  note: string;
+  amount: string;
+  /** Corrected category; empty keeps `fromCategory`. */
+  category: string;
+  fromCategory: string;
+  labels: string[];
+}
+
 /**
- * Reinforce the model with a single user correction: bump (or create) the
- * pattern for this transaction's keys → the corrected category and labels, so
- * the classifier learns from the fix. Immutable.
+ * Record a user's correction as this transaction's learned evidence, replacing
+ * what it contributed before; the next Learn reconciles it with Spendee. Immutable.
  */
-export function reinforceModel(
+export function recordCorrection(
   model: ClassifierModel,
   walletId: string,
-  note: string,
-  amount: string,
-  category: string | undefined,
-  labels: string[],
+  identity: { id?: string; hash: string },
+  fix: Correction,
   at: number,
 ): ClassifierModel {
-  const kE = keyExact(note);
-  const kM = keyMerchant(note);
-  const amt = parseAmount(amount);
-  const bump = (list: Pattern[], target: string): Pattern[] => {
-    const idx = list.findIndex((p) => p.walletId === walletId && p.keyExact === kE && p.target === target);
-    if (idx >= 0) {
-      const p = list[idx];
-      const amounts = isFinite(amt) && p.amounts.length < MAX_AMOUNTS ? [...p.amounts, amt] : p.amounts;
-      return list.map((x, i) => (i === idx ? { ...p, count: p.count + 1, amounts } : x));
-    }
-    return [...list, { walletId, keyExact: kE, keyMerchant: kM, target, count: 1, amounts: isFinite(amt) ? [amt] : [] }];
+  const category = normalize(fix.category || fix.fromCategory);
+  if (!category || isUncategorized(category) || category === 'Transfer') return model;
+  const categoryPatterns = model.categoryPatterns.map(clonePattern);
+  const labelPatterns = model.labelPatterns.map(clonePattern);
+  const cats = new WalletPatternSet(walletId, categoryPatterns, MAX_AMOUNTS);
+  const labs = new WalletPatternSet(walletId, labelPatterns, MAX_AMOUNTS);
+  const registry = new RegistryView(model.registry?.[walletId]);
+
+  const found = registry.find(identity.id, identity.hash);
+  const key = identity.id ? idKey(identity.id) : (found?.key ?? hashKey(identity.hash));
+  if (found) {
+    applyObservation(cats, labs, found.entry, -1);
+    if (found.key !== key) registry.delete(found.key);
+  }
+  const amount = parseAmount(fix.amount);
+  const obs: Observation = {
+    e: keyExact(fix.note),
+    c: category,
+    l: [...new Set(fix.labels.map((l) => normalize(l)).filter(Boolean))],
+    a: Number.isFinite(amount) ? amount : null,
   };
-  let categoryPatterns = model.categoryPatterns;
-  if (category) categoryPatterns = bump(categoryPatterns, category);
-  let labelPatterns = model.labelPatterns;
-  for (const label of labels) labelPatterns = bump(labelPatterns, label);
+  applyObservation(cats, labs, obs, 1);
+  registry.set(key, { ...obs, h: identity.hash, t: at });
+
+  const compactCats = compact(categoryPatterns);
   return {
     ...model,
-    categoryPatterns,
-    labelPatterns,
     learnedAt: at,
-    tokenCategoryFreq: computeTokenCategoryFreq(categoryPatterns),
+    categoryPatterns: compactCats,
+    labelPatterns: compact(labelPatterns),
+    tokenCategoryFreq: computeTokenCategoryFreq(compactCats),
+    registry: { ...(model.registry ?? {}), [walletId]: registry.entries },
   };
 }
 
