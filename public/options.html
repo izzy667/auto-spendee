@@ -241,6 +241,15 @@
         </div>
         <div class="config-row">
           <div>
+            <div class="config-title">Process approved: retries</div>
+            <div class="muted">How many times “Process approved” retries changes that failed, 10 seconds after each pass. 0 disables retrying.</div>
+          </div>
+          <div class="config-control">
+            <input type="number" id="cfg-retries" min="0" max="5" step="1" style="width:56px;" />
+          </div>
+        </div>
+        <div class="config-row">
+          <div>
             <div class="config-title">Highlight unmatched transactions</div>
             <div class="muted">Give the whole “none” box (no confident suggestion) an orange background so unclassified transactions stand out in the list.</div>
           </div>

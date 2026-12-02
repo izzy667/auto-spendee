@@ -21,6 +21,8 @@ export interface Settings {
   debugTxIds: boolean;
   /** Give the whole "none" (no match) box an orange background. */
   highlightNoMatch: boolean;
+  /** How many times "Process approved" retries failed changes (0–5). */
+  processRetries: number;
 }
 
 export function defaultSettings(): Settings {
@@ -32,6 +34,7 @@ export function defaultSettings(): Settings {
     crossWalletMatching: true,
     debugTxIds: false,
     highlightNoMatch: false,
+    processRetries: 1,
   };
 }
 
@@ -52,5 +55,13 @@ export function normalizeSettings(raw: Partial<Settings> | undefined): Settings 
     crossWalletMatching: raw?.crossWalletMatching ?? d.crossWalletMatching,
     debugTxIds: raw?.debugTxIds ?? d.debugTxIds,
     highlightNoMatch: raw?.highlightNoMatch ?? d.highlightNoMatch,
+    processRetries: clampRetries(raw?.processRetries ?? d.processRetries),
   };
+}
+
+export const MAX_PROCESS_RETRIES = 5;
+
+export function clampRetries(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(MAX_PROCESS_RETRIES, Math.max(0, Math.round(value)));
 }

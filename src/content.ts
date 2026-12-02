@@ -16,6 +16,7 @@ import {
   beginProcessingOverlay,
   endProcessingOverlay,
   isAbortRequested,
+  setProcessingDetail,
   setProcessingStatus,
   startAutoClassifier,
 } from './spendee/overlay';
@@ -26,9 +27,9 @@ import {
   type ContentResponse,
   type PopupRequest,
 } from './spendee/messages';
-import { changeFromSuggestions, distinctTransactions, fingerprintOf, residualChange } from './spendee/review';
+import { changeFromSuggestions, distinctTransactions, fingerprintOf, residualChange, type Suggestion } from './spendee/review';
 import { getRules, getStore, saveCatalog, saveModel, setStore } from './spendee/storage';
-import { involvesTransfer } from './spendee/types';
+import { involvesTransfer, type Transaction } from './spendee/types';
 import { haltedReason } from './spendee/format-guard';
 import { assignToRows, dismissedRef, identifyRows, refsOf, type TxRef } from './spendee/tx-match';
 import { isTxIgnored, reviewRows, staleApprovals } from './spendee/queue-state';
@@ -38,6 +39,50 @@ console.log('[Auto Spendee] Content script loaded on', location.href);
 
 // Background preview overlay: annotate rows with the predicted category.
 void startAutoClassifier();
+
+const RETRY_DELAY_SECONDS = 10;
+
+interface ApprovedResult {
+  /** Applied now or already satisfied; its entries can leave the queue. */
+  done: boolean;
+  /** Set when an edit was attempted. */
+  outcome?: ApplyOutcome;
+}
+
+/** Apply one transaction's approved suggestions through the Spendee UI. */
+async function applyApproved(
+  suggestions: Suggestion[],
+  currentTx: (ref: TxRef) => Transaction | undefined,
+  transferCategorization: boolean,
+): Promise<ApprovedResult> {
+  const ref = suggestions[0];
+  const change = changeFromSuggestions(suggestions);
+  const live = currentTx(ref);
+  if (!change || !live) return { done: false };
+  // Target the row as rendered now; the stored fingerprint may be stale.
+  const target = { ...change, fingerprint: fingerprintOf(live) };
+  // Skip parts already applied so re-processing is idempotent.
+  const residual = residualChange(target, live);
+  if (!residual) return { done: true };
+  if (!transferCategorization && involvesTransfer(live, residual)) return { done: false };
+  let result = await applyChange(residual);
+  // A failure is often a false negative: the edit landed but detection raced the re-render.
+  if (!result.ok) {
+    await delay(500);
+    if (!residualChange(target, currentTx(ref))) result = { ok: true, message: 'Applied (verified on the list).' };
+  }
+  return { done: result.ok, outcome: { change: residual, ok: result.ok, message: result.message } };
+}
+
+/** Count down before a retry round; false when the user aborted meanwhile. */
+async function waitBeforeRetry(failed: number): Promise<boolean> {
+  for (let s = RETRY_DELAY_SECONDS; s > 0; s--) {
+    if (isAbortRequested()) return false;
+    setProcessingStatus(`Retrying ${failed} failed in ${s}s…`);
+    await delay(1000);
+  }
+  return !isAbortRequested();
+}
 
 function errorResponse(error: unknown): ContentResponse {
   return { type: 'ERROR', ok: false, message: error instanceof Error ? error.message : String(error) };
@@ -200,60 +245,60 @@ chrome.runtime.onMessage.addListener(
                 return review.approvedEntries.filter((e) => !drop.has(e));
               })
               .filter((group) => group.length > 0);
-            const outcomes: ApplyOutcome[] = [];
-            let processed = 0;
-            let failed = 0;
+            // Latest outcome per entry group; a successful retry replaces the earlier failure.
+            const outcomes = new Map<number, ApplyOutcome>();
             const done = new Set<string>();
-            const total = entries.length;
+            const retries = store.settings.processRetries;
+            let processed = 0;
+            let failed: number[] = [];
+            let retried = 0;
             let aborted = false;
-            beginProcessingOverlay(`Processing 0 of ${total}…`, { abortable: true });
+            beginProcessingOverlay(`Processing 0 of ${entries.length}…`, { abortable: true });
             try {
-              for (let i = 0; i < entries.length; i++) {
-                if (isAbortRequested()) {
+              let pending = entries.map((_, i) => i);
+              for (let round = 0; ; round++) {
+                failed = [];
+                setProcessingDetail('');
+                for (let n = 0; n < pending.length && !aborted; n++) {
+                  if (isAbortRequested()) {
+                    aborted = true;
+                    break;
+                  }
+                  const i = pending[n];
+                  const prefix = round ? `Retry ${round} of ${retries}: ` : '';
+                  setProcessingStatus(`${prefix}Processing ${n + 1} of ${pending.length}…`);
+                  const result = await applyApproved(entries[i], currentTx, store.settings.transferCategorization);
+                  if (result.outcome) outcomes.set(i, result.outcome);
+                  if (result.done) {
+                    processed += 1;
+                    entries[i].forEach((s) => done.add(s.key));
+                  } else if (result.outcome) {
+                    failed.push(i);
+                    setProcessingDetail(`Failed: ${failed.length}`);
+                  }
+                }
+                if (aborted || failed.length === 0 || round >= retries) break;
+                if (!(await waitBeforeRetry(failed.length))) {
                   aborted = true;
                   break;
                 }
-                const suggestions = entries[i];
-                const ref = suggestions[0];
-                const markDone = () => suggestions.forEach((s) => done.add(s.key));
-                setProcessingStatus(`Processing ${i + 1} of ${total}…`);
-                const change = changeFromSuggestions(suggestions);
-                const live = currentTx(ref);
-                if (!change || !live) continue;
-                // Target the row as rendered now; the stored fingerprint may be stale.
-                const target = { ...change, fingerprint: fingerprintOf(live) };
-                // Skip parts already applied so re-processing is idempotent.
-                const residual = residualChange(target, live);
-                if (!residual) {
-                  processed += 1;
-                  markDone();
-                  continue;
-                }
-                if (!store.settings.transferCategorization && involvesTransfer(live, residual)) continue;
-                let result = await applyChange(residual);
-                // A "nothing changed / timed out" failure during a batch is often a
-                // false negative: the edit did land but our in-editor detection
-                // raced the re-render. Let the list settle and verify against it.
-                if (!result.ok) {
-                  await delay(500);
-                  if (!residualChange(target, currentTx(ref))) {
-                    result = { ok: true, message: 'Applied (verified on the list).' };
-                  }
-                }
-                outcomes.push({ change: residual, ok: result.ok, message: result.message });
-                if (result.ok) {
-                  processed += 1;
-                  markDone();
-                } else {
-                  failed += 1;
-                }
+                pending = failed;
+                retried = round + 1;
               }
             } finally {
               endProcessingOverlay();
             }
             const fresh = await getStore();
             await setStore({ ...fresh, approved: fresh.approved.filter((s) => !done.has(s.key) && !stale.has(s.key)) });
-            sendResponse({ type: 'PROCESS_RESULT', ok: true, processed, failed, outcomes, aborted });
+            sendResponse({
+              type: 'PROCESS_RESULT',
+              ok: true,
+              processed,
+              failed: failed.length,
+              outcomes: [...outcomes.values()],
+              aborted,
+              retried,
+            });
           })().catch((error: unknown) => sendResponse(errorResponse(error)));
           return true;
         }

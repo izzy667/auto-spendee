@@ -155,7 +155,8 @@ processButton?.addEventListener('click', async () => {
       const firstFail = response.outcomes.find((o) => !o.ok);
       const reason = firstFail ? ` — ${firstFail.message}` : '';
       const prefix = response.aborted ? 'Aborted. ' : '';
-      setStatus(`${prefix}Processed ${response.processed}, failed ${response.failed}.${reason}`);
+      const retried = response.retried ? ` (after ${response.retried} ${response.retried === 1 ? 'retry' : 'retries'})` : '';
+      setStatus(`${prefix}Processed ${response.processed}, failed ${response.failed}${retried}.${reason}`);
       await refreshReviewStats();
     } else if (response.type === 'ERROR') {
       setStatus(`Error: ${response.message}`);

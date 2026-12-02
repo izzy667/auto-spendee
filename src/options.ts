@@ -683,6 +683,9 @@ function renderConfig(s: Settings): void {
   if (debugIds) debugIds.checked = s.debugTxIds;
   $('cfg-debug-txids-state')!.textContent = s.debugTxIds ? 'Enabled' : 'Disabled';
 
+  const retries = $<HTMLInputElement>('cfg-retries');
+  if (retries) retries.value = String(s.processRetries);
+
   const highlight = $<HTMLInputElement>('cfg-highlight-none');
   if (highlight) highlight.checked = s.highlightNoMatch;
   $('cfg-highlight-none-state')!.textContent = s.highlightNoMatch ? 'Enabled' : 'Disabled';
@@ -721,6 +724,9 @@ function initConfig(): void {
   );
   $('cfg-debug-txids')?.addEventListener('change', (e) =>
     void updateSettings({ debugTxIds: (e.target as HTMLInputElement).checked }),
+  );
+  $('cfg-retries')?.addEventListener('change', (e) =>
+    void updateSettings({ processRetries: Number((e.target as HTMLInputElement).value) }),
   );
   $('cfg-highlight-none')?.addEventListener('change', (e) =>
     void updateSettings({ highlightNoMatch: (e.target as HTMLInputElement).checked }),

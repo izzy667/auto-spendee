@@ -648,17 +648,21 @@ export function beginProcessingOverlay(message: string, opts: { abortable?: bool
 
   const status = document.createElement('div');
   status.setAttribute(MARK, 'proc-status');
-  status.style.cssText = 'color:#374151;font-size:13px;margin-bottom:16px;';
+  status.style.cssText = 'color:#374151;font-size:13px;';
   status.textContent = message;
 
-  card.append(head, spinner, status);
+  const detail = document.createElement('div');
+  detail.setAttribute(MARK, 'proc-detail');
+  detail.style.cssText = 'display:none;color:#b91c1c;font-size:12px;font-weight:600;margin-top:4px;';
+
+  card.append(head, spinner, status, detail);
 
   if (opts.abortable) {
     const abort = document.createElement('button');
     abort.setAttribute(MARK, 'abort');
     abort.textContent = 'Abort';
     abort.style.cssText =
-      'padding:8px 18px;border:1px solid #ef4444;border-radius:8px;background:#fff;color:#b91c1c;font-size:13px;font-weight:600;cursor:pointer;';
+      'margin-top:16px;padding:8px 18px;border:1px solid #ef4444;border-radius:8px;background:#fff;color:#b91c1c;font-size:13px;font-weight:600;cursor:pointer;';
     card.append(abort);
   }
 
@@ -670,6 +674,14 @@ export function beginProcessingOverlay(message: string, opts: { abortable?: bool
 export function setProcessingStatus(text: string): void {
   const status = processingOverlay?.querySelector<HTMLElement>(`[${MARK}="proc-status"]`);
   if (status) status.textContent = text;
+}
+
+/** Second status line (e.g. failure count); hidden when empty. */
+export function setProcessingDetail(text: string): void {
+  const detail = processingOverlay?.querySelector<HTMLElement>(`[${MARK}="proc-detail"]`);
+  if (!detail) return;
+  detail.textContent = text;
+  detail.style.display = text ? 'block' : 'none';
 }
 
 export function endProcessingOverlay(): void {
