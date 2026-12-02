@@ -6,7 +6,7 @@ import {
   explainClassification,
   forgetWallet,
   mergeModels,
-  reinforceModel,
+  recordCorrection,
   removePattern,
   type ClassifierModel,
   type Explanation,
@@ -23,6 +23,7 @@ import { defaultSettings, normalizeSettings, type Settings } from './spendee/set
 import type { Transaction } from './spendee/types';
 import { clearAllData, getModel, getStore, saveModel, saveRules, saveSettings, setStore } from './spendee/storage';
 import { buildIgnoredExport, mergeIgnored, parseIgnoredImport, renderIgnoredTable } from './ui/ignored-tab';
+import { txHash } from './spendee/tx-identity';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null;
 
@@ -276,8 +277,6 @@ function download(filename: string, text: string): void {
 }
 
 // ── Tuning (declined suggestions, grouped per transaction) ──
-const selectStyle = 'padding:4px 6px;border:1px solid var(--border);border-radius:6px;background:transparent;color:inherit;max-width:160px;';
-
 function renderDeclined(items: Suggestion[]): void {
   const groups = groupByTransaction(items);
   $('retrain-count')!.textContent = String(groups.size);
@@ -287,42 +286,40 @@ function renderDeclined(items: Suggestion[]): void {
     el.innerHTML = '<p class="empty">No declined transactions.</p>';
     return;
   }
-  const rows = [...groups.entries()]
-    .map(([txKey, sugs]) => {
-      const base = sugs[0];
-      const declinedCat = sugs.find((s) => s.kind === 'category')?.value ?? '';
-      const declinedLabels = sugs.filter((s) => s.kind === 'label').map((s) => s.value);
-      const wallet = walletNames.get(base.walletId) ?? base.walletId.slice(0, 8);
+  el.innerHTML = [...groups.entries()].map(([txKey, sugs]) => tuningItem(txKey, sugs)).join('');
+}
 
-      const catOptions = [...new Set([...(declinedCat ? [declinedCat] : []), ...availableCategories])];
-      const categorySelect = `<select data-field="category" style="${selectStyle}"><option value="">— none —</option>${catOptions
-        .map((c) => `<option value="${escapeHtml(c)}" ${c === declinedCat ? 'selected' : ''}>${escapeHtml(c)}</option>`)
-        .join('')}</select>`;
+function tuningItem(txKey: string, sugs: Suggestion[]): string {
+  const base = sugs[0];
+  const declinedCat = sugs.find((s) => s.kind === 'category')?.value ?? '';
+  const declinedLabels = sugs.filter((s) => s.kind === 'label').map((s) => s.value);
+  const wallet = walletNames.get(base.walletId) ?? base.walletId.slice(0, 8);
+  const key = escapeHtml(txKey);
 
-      const labelOptions = [...new Set([...declinedLabels, ...availableLabels])];
-      const labelChecks = labelOptions.length
-        ? labelOptions
-            .map(
-              (l) =>
-                `<label style="display:inline-flex;align-items:center;gap:3px;margin:0 8px 3px 0;white-space:nowrap;"><input type="checkbox" data-label="${escapeHtml(l)}" ${declinedLabels.includes(l) ? 'checked' : ''} /> ${escapeHtml(l)}</label>`,
-            )
-            .join('')
-        : '<span class="muted">no labels learned yet</span>';
+  const catOptions = [...new Set([...(declinedCat ? [declinedCat] : []), ...availableCategories])];
+  const categorySelect = `<select data-field="category"><option value="">— none —</option>${catOptions
+    .map((c) => `<option value="${escapeHtml(c)}" ${c === declinedCat ? 'selected' : ''}>${escapeHtml(c)}</option>`)
+    .join('')}</select>`;
 
-      return `<tr data-txkey="${escapeHtml(txKey)}">
-        <td>${escapeHtml(wallet)}</td>
-        <td title="${escapeHtml(base.note)}">${escapeHtml(base.note.slice(0, 44))}</td>
-        <td>${escapeHtml(base.amount)}</td>
-        <td class="muted">${escapeHtml(base.fromCategory)}</td>
-        <td>${categorySelect}</td>
-        <td style="max-width:280px;">${labelChecks}</td>
-        <td style="white-space:nowrap"><button data-approve="${escapeHtml(txKey)}">Queue</button> <button class="secondary" data-reject="${escapeHtml(txKey)}">Reject</button></td>
-      </tr>`;
-    })
-    .join('');
-  el.innerHTML = `<table>
-    <thead><tr><th>Wallet</th><th>Note</th><th>Amount</th><th>Current</th><th>Category</th><th>Labels</th><th></th></tr></thead>
-    <tbody>${rows}</tbody></table>`;
+  const labelOptions = [...new Set([...declinedLabels, ...availableLabels])];
+  const labelChips = labelOptions.length
+    ? labelOptions
+        .map(
+          (l) =>
+            `<label class="tune-chip"><input type="checkbox" data-label="${escapeHtml(l)}" ${declinedLabels.includes(l) ? 'checked' : ''} />${escapeHtml(l)}</label>`,
+        )
+        .join('')
+    : '<span class="muted">no labels learned yet</span>';
+
+  return `<div class="tune-item" data-txkey="${key}">
+    <div class="tune-head">
+      <div class="tune-note">${escapeHtml(base.note)}</div>
+      <div class="tune-meta">${escapeHtml(wallet)} · ${escapeHtml(base.fingerprint.date)} · <b>${escapeHtml(base.amount)}</b> · now: ${escapeHtml(base.fromCategory || '—')}</div>
+    </div>
+    <div class="tune-actions"><button data-approve="${key}">Queue</button><button class="secondary" data-reject="${key}">Reject</button></div>
+    <div class="tune-field"><span class="tune-label">Category</span>${categorySelect}</div>
+    <div class="tune-field"><span class="tune-label">Labels</span><div class="tune-chips">${labelChips}</div></div>
+  </div>`;
 }
 
 function initRetraining(): void {
@@ -344,7 +341,7 @@ function initRetraining(): void {
     }
 
     const base = group[0];
-    const row = approveBtn!.closest('tr');
+    const row = approveBtn!.closest('.tune-item');
     if (!base || !row) return;
     const category = (row.querySelector('[data-field="category"]') as HTMLSelectElement).value.trim();
     const labels = [...row.querySelectorAll<HTMLInputElement>('input[data-label]:checked')].map((i) => i.dataset.label ?? '');
@@ -359,13 +356,14 @@ function initRetraining(): void {
     let approved = store.approved;
     if (category) approved = upsertSuggestion(approved, queue('category', category));
     for (const label of labels) approved = upsertSuggestion(approved, queue('label', label));
-    // Learn from the correction: reinforce the model with the fixed category/labels.
-    const model = reinforceModel(store.model, base.walletId, base.note, base.amount, category || undefined, labels, Date.now());
+    const txIdentity = { id: base.txId, hash: base.txHash ?? txHash(base.fingerprint) };
+    const fix = { note: base.note, amount: base.amount, category, fromCategory: base.fromCategory, labels };
+    const model = recordCorrection(store.model, base.walletId, txIdentity, fix, Date.now());
 
     declined = stillDeclined;
     await setStore({ ...store, declined, approved, model });
     renderDeclined(declined);
-    setStatus('Queued and learned — run “Process approved” on the wallet screen to apply it.');
+    setStatus('Queued — suggestions already use this correction. Run “Process approved” on the wallet screen to save it in Spendee.');
   });
 }
 

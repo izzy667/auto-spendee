@@ -173,6 +173,9 @@ records what each transaction contributed, so each transaction counts once:
 re-learning skips unchanged ones, and a changed transaction withdraws its old
 evidence before adding the new (`pattern-set.ts`). Ignored transactions are
 withdrawn and never learned. Uncategorized transactions are not learned.
+Transactions with approved changes still waiting for Process approved are
+skipped (deferred), so their outdated state does not overwrite a queued
+correction; a correction that is never applied is reverted by the next Learn.
 
 **Classification** of a transaction:
 
@@ -244,7 +247,9 @@ updates (identity upgrades, stale removals, auto-approvals) in one store write.
 
 **Tuning** (options page) lists declined suggestions per transaction. The user
 picks the right category and labels and queues the correction (to approved) or
-rejects it; queuing also reinforces the model (`reinforceModel`).
+rejects it. Queuing also records the correction as that transaction's registry
+entry (`recordCorrection`), replacing its earlier evidence, so the classifier
+uses it at once and it still counts only once.
 
 **Ignored** (options page) lists ignored entries with their identity status
 (uuid and/or hash), restores them, and exports or imports the list.
@@ -281,7 +286,7 @@ src/
     ├── catalog.ts           # categories, labels and wallets seen; scanWallets
     ├── classify.ts          # manual rules (Layer 0), planChanges
     ├── features.ts          # note → keys, amount helpers
-    ├── learn.ts             # learnModel, classifyWithModel, explainClassification, reinforceModel
+    ├── learn.ts             # learnModel, classifyWithModel, explainClassification, recordCorrection
     ├── registry.ts          # per-transaction learning registry
     ├── pattern-set.ts       # add / withdraw observations on a wallet's patterns
     ├── suggest.ts           # rule-or-model suggestion for a transaction
