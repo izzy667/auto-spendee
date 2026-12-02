@@ -15,7 +15,7 @@
     "spendee",
     "typescript"
   ],
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "pnpm": {
     "onlyBuiltDependencies": ["esbuild"]
   },
