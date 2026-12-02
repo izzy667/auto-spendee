@@ -24,6 +24,7 @@ import {
   reviewSignature,
   staleApprovals,
   stateOf,
+  autoApproveAllowed,
   toggleReview,
   type IdentityPatch,
   type Queues,
@@ -52,7 +53,7 @@ const MARK = 'data-auto-spendee';
 let model: ClassifierModel = emptyModel();
 let settings: Settings = defaultSettings();
 let rules: Rule[] = [];
-let queues: Queues = { approved: [], declined: [], dismissed: [] };
+let queues: Queues = { approved: [], declined: [], dismissed: [], autoOptOut: [] };
 let currentWallet: string | null = null;
 let scheduled = false;
 let observer: MutationObserver | null = null;
@@ -279,6 +280,24 @@ function queuedTag(proposed: string | undefined): HTMLElement {
 }
 
 /** Bind the badge's trash to a transaction-level ignore (empty value); returns whether it is ignored. */
+function ignoredText(title: string): HTMLElement {
+  const text = document.createElement('span');
+  text.style.cssText = 'color:#6b7280;font-size:11px;font-weight:600;text-decoration:line-through;';
+  text.textContent = 'ignored';
+  text.title = title;
+  return text;
+}
+
+/** Point the category trash at the whole transaction, as in the "none" box. */
+function trashIgnoresTx(group: HTMLElement): void {
+  const trash = group.querySelector<HTMLElement>(`[${MARK}="dismiss"]`);
+  if (!trash) return;
+  trash.dataset.asKind = 'category';
+  trash.dataset.asValue = '';
+  trash.dataset.asTransfer = '';
+  trash.title = 'Ignore the whole transaction: no suggestions, excluded from learning';
+}
+
 function makeTxDismissable(badge: HTMLElement, review: RowReview): boolean {
   badge.dataset.asKind = 'category';
   badge.dataset.asValue = '';
@@ -307,13 +326,21 @@ function makeCategoryBadge(tx: Transaction, review: RowReview): HTMLElement {
   const stale = !!queued && queued.value !== proposed;
   const value = queued?.value ?? proposed;
 
-  if (value) {
-    const state = stateOf(review, 'category', value);
+  const state = value ? stateOf(review, 'category', value) : 'pending';
+  if (value && state === 'dismissed') {
+    // Only this suggestion was dismissed; its trash undoes that dismissal.
+    badge.dataset.asKind = 'category';
+    badge.dataset.asValue = value;
+    badge.dataset.asTransfer = '';
+    head.append(ignoredText(`Suggestion “${value}” is ignored, excluded from learning (click the trash to undo)`), trashButton(true), debugButton());
+    badge.append(head);
+  } else if (value) {
     badge.dataset.asKind = 'category';
     badge.dataset.asValue = value;
     badge.dataset.asTransfer = (queued && stale ? queued.transfer : !!change?.transfer) ? '1' : '';
     head.append(pillText('category', value, state));
     const actions = buttonGroup(state);
+    trashIgnoresTx(actions);
     if (s.source === 'model') actions.append(debugButton()); // ? shares the buttons line
     if (s.source === 'rule' && !stale) actions.append(ruleTag(s.rule)); // "rule" tag shares the buttons line
     // Confidence meter on top — only the model carries a confidence (rules are deterministic).
@@ -454,7 +481,7 @@ function planQueueWrites(rows: readonly IdentifiedRow[], reviews: readonly RowRe
     stale.forEach((e) => remove.add(e.key));
     if (!settings.autoApprove || !proposed || !currentWallet) return;
     const keptCategory = [...review.approvedEntries, ...review.declinedEntries].some((e) => e.kind === 'category' && !stale.includes(e));
-    if (keptCategory || stateOf(review, 'category', proposed) === 'dismissed') return;
+    if (keptCategory || !autoApproveAllowed(review, proposed) || stateOf(review, 'category', proposed) === 'dismissed') return;
     // A matching manual rule is deterministic (Layer 0); the model must clear the auto-approve threshold.
     if (s.source === 'model' && (!s.outcome || s.outcome.confidence < settings.autoApproveThreshold)) return;
     const suggestion = makeSuggestion(
@@ -479,7 +506,8 @@ async function saveQueueWrites(writes: PassWrites, rows: readonly IdentifiedRow[
     const store = await getStore();
     const patched = applyIdentityPatch(store, writes.patch);
     let approved = patched.approved.filter((e) => !writes.remove.has(e.key));
-    for (const s of writes.add) approved = upsertSuggestion(approved, s);
+    const optedOut = new Set(store.autoOptOut.map((e) => e.key));
+    for (const s of writes.add) if (!optedOut.has(s.key)) approved = upsertSuggestion(approved, s);
     queues = { ...patched, approved };
     await setStore({ ...store, ...queues });
   } finally {
@@ -584,7 +612,7 @@ async function refreshFromStore(): Promise<{ modelChanged: boolean; settingsChan
   model = store.model;
   settings = store.settings;
   rules = store.rules;
-  queues = { approved: store.approved, declined: store.declined, dismissed: store.dismissed };
+  queues = { approved: store.approved, declined: store.declined, dismissed: store.dismissed, autoOptOut: store.autoOptOut };
   return { modelChanged, settingsChanged };
 }
 

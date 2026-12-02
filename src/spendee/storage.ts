@@ -22,6 +22,8 @@ export interface Store {
   declined: Suggestion[];
   /** Suggestions the user dismissed — ignored (not shown, not retrained). */
   dismissed: DismissedEntry[];
+  /** Category suggestions the user toggled by hand; auto-approve leaves them alone. */
+  autoOptOut: DismissedEntry[];
 }
 
 function defaults(): Store {
@@ -33,6 +35,7 @@ function defaults(): Store {
     approved: [],
     declined: [],
     dismissed: [],
+    autoOptOut: [],
   };
 }
 
@@ -47,6 +50,7 @@ export async function getStore(): Promise<Store> {
     approved: raw.approved ?? [],
     declined: raw.declined ?? [],
     dismissed: normalizeDismissed(raw.dismissed),
+    autoOptOut: normalizeDismissed(raw.autoOptOut),
   };
 }
 

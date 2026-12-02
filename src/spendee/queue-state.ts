@@ -11,6 +11,8 @@ export interface Queues {
   approved: Suggestion[];
   declined: Suggestion[];
   dismissed: DismissedEntry[];
+  /** Category suggestions the user toggled by hand; auto-approve never re-adds them. */
+  autoOptOut: DismissedEntry[];
 }
 
 /** Suggestion suffixes (kind ␟ value) each queue holds for one row, plus the queued entries. */
@@ -19,6 +21,7 @@ export interface RowReview {
   approved: Set<string>;
   declined: Set<string>;
   dismissed: Set<string>;
+  autoOptOut: Set<string>;
   approvedEntries: Suggestion[];
   declinedEntries: Suggestion[];
 }
@@ -37,6 +40,7 @@ function assign(q: Queues, refs: readonly RowRef[]) {
     approved: assignToRows(q.approved, refs, self),
     declined: assignToRows(q.declined, refs, self),
     dismissed: assignToRows(q.dismissed, refs, dismissedRef),
+    autoOptOut: assignToRows(q.autoOptOut, refs, dismissedRef),
   };
 }
 
@@ -50,6 +54,7 @@ export function reviewRows(q: Queues, refs: readonly RowRef[]): { rows: RowRevie
     approved: suffixes(a.approved.get(i)),
     declined: suffixes(a.declined.get(i)),
     dismissed: suffixes(a.dismissed.get(i)),
+    autoOptOut: suffixes(a.autoOptOut.get(i)),
     approvedEntries: a.approved.get(i) ?? [],
     declinedEntries: a.declined.get(i) ?? [],
   }));
@@ -67,6 +72,7 @@ export function patchSize(p: IdentityPatch): number {
 
 export function applyIdentityPatch(q: Queues, p: IdentityPatch): Queues {
   return {
+    ...q,
     approved: q.approved.map((e) => p.approved.get(e.key) ?? e),
     declined: q.declined.map((e) => p.declined.get(e.key) ?? e),
     dismissed: q.dismissed.map((e) => p.dismissed.get(e.key) ?? e),
@@ -135,9 +141,18 @@ export function toggleReview(q: Queues, refs: readonly RowRef[], index: number, 
   let dismissed = q.dismissed.filter((e) => !di.has(e) && e.key !== suggestion.key);
   if (action === 'approve' && current !== 'approved') approved = upsertSuggestion(approved, suggestion);
   else if (action === 'decline' && current !== 'declined') declined = upsertSuggestion(declined, suggestion);
-  else if (action === 'dismiss' && current !== 'dismissed') {
-    const { key, txId, txHash } = suggestion;
-    dismissed = [...dismissed, { key, ...(txId && { txId }), ...(txHash && { txHash }) }];
-  }
-  return { approved, declined, dismissed };
+  else if (action === 'dismiss' && current !== 'dismissed') dismissed = [...dismissed, entryOf(suggestion)];
+
+  const optedOut = mine(a.autoOptOut).size > 0;
+  const autoOptOut = suggestion.kind === 'category' && suggestion.value && !optedOut ? [...q.autoOptOut, entryOf(suggestion)] : q.autoOptOut;
+  return { approved, declined, dismissed, autoOptOut };
+}
+
+/** False once the user has toggled this category suggestion on the row by hand. */
+export function autoApproveAllowed(row: RowReview, value: string): boolean {
+  return !row.autoOptOut.has(suggestionSuffix('category', value));
+}
+
+function entryOf({ key, txId, txHash }: Suggestion): DismissedEntry {
+  return { key, ...(txId && { txId }), ...(txHash && { txHash }) };
 }
